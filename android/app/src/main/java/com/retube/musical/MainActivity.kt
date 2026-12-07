@@ -37,6 +37,20 @@ import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        @Volatile
+        var activeWebView: WebView? = null
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun evalJs(js: String) {
+            mainHandler.post {
+                try {
+                    activeWebView?.evaluateJavascript(js, null)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private lateinit var splashLayout: LinearLayout
@@ -75,6 +89,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun updateMediaState(
+            title: String,
+            artist: String,
+            coverUrl: String,
+            isPlaying: Boolean,
+            durationMs: Long,
+            positionMs: Long
+        ) {
+            ReTubeService.instance?.updateMediaState(
+                title, artist, coverUrl, isPlaying, durationMs, positionMs
+            )
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -99,6 +127,9 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this).apply {
             visibility = View.INVISIBLE
             setBackgroundColor(Color.parseColor("#062115"))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -108,6 +139,9 @@ class MainActivity : AppCompatActivity() {
                 allowContentAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 cacheMode = WebSettings.LOAD_DEFAULT
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -119,12 +153,50 @@ class MainActivity : AppCompatActivity() {
                     view?.evaluateJavascript(
                         """
                         (function(){
+                          if (!document.getElementById('rtAndroidAppCss')) {
+                            var st = document.createElement('style');
+                            st.id = 'rtAndroidAppCss';
+                            st.textContent = 'html, body { overscroll-behavior: none !important; -webkit-tap-highlight-color: transparent; }';
+                            document.head.appendChild(st);
+                          }
                           window.pywebview = window.pywebview || {
                             api: {
                               open_google_login: function(){ AndroidBridge.openGoogleLogin(); return Promise.resolve({ok:true}); },
                               open_external_url: function(u){ AndroidBridge.openExternalUrl(String(u||'')); return Promise.resolve({ok:true}); }
                             }
                           };
+                          if (!window.__rtMediaHooked) {
+                            window.__rtMediaHooked = true;
+                            var lastKey = '';
+                            function pushMedia(force) {
+                              try {
+                                var a = document.getElementById('audioPlayer');
+                                if (!a) return;
+                                var tEl = document.getElementById('npTitle');
+                                var arEl = document.getElementById('npArtist');
+                                var cEl = document.getElementById('npCover');
+                                var title = (tEl && tEl.textContent ? tEl.textContent.trim() : '') || 'ReTube Musical';
+                                var artist = (arEl && arEl.textContent ? arEl.textContent.trim() : '') || 'ReTube Engine';
+                                var cover = (cEl && cEl.getAttribute('src')) || '';
+                                if (cover.indexOf('data:') === 0) cover = '';
+                                var playing = !a.paused && !a.ended && !!a.src;
+                                var dur = (a.duration && isFinite(a.duration)) ? Math.round(a.duration * 1000) : 0;
+                                var pos = (a.currentTime && isFinite(a.currentTime)) ? Math.round(a.currentTime * 1000) : 0;
+                                var key = title + '|' + artist + '|' + cover + '|' + playing + '|' + dur;
+                                if (force || key !== lastKey) {
+                                  lastKey = key;
+                                  AndroidBridge.updateMediaState(title, artist, cover, playing, dur, pos);
+                                }
+                              } catch(e) {}
+                            }
+                            var au = document.getElementById('audioPlayer');
+                            if (au) {
+                              ['play','playing','pause','ended','loadedmetadata','durationchange','seeked'].forEach(function(ev){
+                                au.addEventListener(ev, function(){ pushMedia(true); });
+                              });
+                            }
+                            setInterval(function(){ pushMedia(false); }, 1000);
+                          }
                         })();
                         """.trimIndent(),
                         null
@@ -155,6 +227,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        activeWebView = webView
 
         splashLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -185,6 +258,11 @@ class MainActivity : AppCompatActivity() {
         setContentView(rootLayout)
 
         waitForServer(0)
+    }
+
+    override fun onDestroy() {
+        if (activeWebView === webView) activeWebView = null
+        super.onDestroy()
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -236,11 +314,11 @@ class MainActivity : AppCompatActivity() {
                 0,
                 1f
             )
+            overScrollMode = View.OVER_SCROLL_NEVER
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 databaseEnabled = true
-                // Убираем "; wv", чтобы Google не блокировал вход ошибкой disallowed_useragent
                 userAgentString = userAgentString.replace("; wv", "")
             }
             CookieManager.getInstance().setAcceptCookie(true)
