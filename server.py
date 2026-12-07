@@ -47,7 +47,7 @@ def serve_assets(subpath):
 def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "3.0.0"
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -1878,14 +1878,22 @@ def check_github_update():
             rel = r.json()
             tag = (rel.get("tag_name") or "").lstrip("vV")
             if tag and parse_ver_tuple(tag) > parse_ver_tuple(APP_VERSION):
+                dl_url = rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"
+                if os.environ.get("RETUBE_ANDROID_APK") == "1":
+                    for asset in (rel.get("assets") or []):
+                        aname = str(asset.get("name") or "").lower()
+                        if aname.endswith(".apk") and asset.get("browser_download_url"):
+                            dl_url = asset["browser_download_url"]
+                            break
                 return jsonify({
                     "update_available": True,
+                    "mandatory": True,
                     "is_test": False,
                     "current_version": APP_VERSION,
                     "latest_version": tag,
                     "release_name": rel.get("name") or f"ReTube Musical v{tag}",
                     "notes": (rel.get("body") or "Bug fixes and stability improvements.")[:600],
-                    "download_url": rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"
+                    "download_url": dl_url
                 })
     except Exception:
         pass

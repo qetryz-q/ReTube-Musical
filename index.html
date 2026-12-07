@@ -5114,7 +5114,7 @@
     <div class="win-titlebar">
       <span id="updWinTitle">&#9733; ReTube — Update Available</span>
       <div class="win-btns">
-        <button class="win-btn win-btn-close" onclick="closeUpdateModal(false)">X</button>
+        <button class="win-btn win-btn-close" id="updCloseBtn" onclick="closeUpdateModal(false)">X</button>
       </div>
     </div>
     <div style="padding:12px; font-size:11px; color:#000;">
@@ -5130,7 +5130,7 @@
         <b>Easy Update:</b> Your Google sign-in, playlists, friends &amp; banner stickers are stored safely in your system profile and will load automatically in the new version.
       </div>
       <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
-        <button class="btn-classic" onclick="closeUpdateModal(true)">Stay on Current Version</button>
+        <button class="btn-classic" id="updSkipBtn" onclick="closeUpdateModal(true)">Stay on Current Version</button>
         <button class="btn-green" id="updDownloadBtn" onclick="openGithubDownload()">Download from GitHub</button>
       </div>
     </div>
@@ -7405,8 +7405,10 @@
   // === ПРОВЕРКА ОБНОВЛЕНИЙ GITHUB И ТЕСТОВОЕ ОКНО ===
   let pendingUpdateUrl = '';
   let latestFoundTag = '';
+  let updateIsMandatory = false;
 
   function closeUpdateModal(skipThisVersion = false) {
+    if (updateIsMandatory) return;
     const ov = document.getElementById('updateModalOverlay');
     if (ov) ov.style.display = 'none';
     if (skipThisVersion && latestFoundTag) {
@@ -7421,7 +7423,7 @@
     } else {
       window.open(pendingUpdateUrl, '_blank');
     }
-    closeUpdateModal(false);
+    if (!updateIsMandatory) closeUpdateModal(false);
   }
 
   async function checkForAppUpdates(forceTest = false) {
@@ -7429,19 +7431,27 @@
       const url = forceTest ? '/api/check_update?mock=1' : '/api/check_update';
       const data = await (await fetch(url)).json();
       if (!data || !data.update_available) {
-        if (forceTest) alert('You are on the latest version (' + (data.current_version || '2.9.0') + ').');
+        if (forceTest) alert('You are on the latest version (' + (data.current_version || '3.0.0') + ').');
         return;
       }
+      const isMandatory = Boolean(data.mandatory && !data.is_test);
       const skipped = localStorage.getItem('rt_skipped_ver');
-      if (!forceTest && skipped && skipped === data.latest_version) return;
+      if (!forceTest && !isMandatory && skipped && skipped === data.latest_version) return;
 
+      updateIsMandatory = isMandatory;
       pendingUpdateUrl = data.download_url || '';
       latestFoundTag = data.is_test ? '' : (data.latest_version || '');
+      const closeBtn = document.getElementById('updCloseBtn');
+      const skipBtn = document.getElementById('updSkipBtn');
+      const dlBtn = document.getElementById('updDownloadBtn');
+      if (closeBtn) closeBtn.style.display = isMandatory ? 'none' : '';
+      if (skipBtn) skipBtn.style.display = isMandatory ? 'none' : '';
+      if (dlBtn) dlBtn.textContent = isMandatory ? 'Download Required Update' : 'Download from GitHub';
       document.getElementById('updWinTitle').textContent = data.is_test
         ? 'ReTube — Update Popup (TEST MODE)'
-        : 'ReTube — New Update Available';
+        : (isMandatory ? '★ ReTube — Mandatory Update Required' : 'ReTube — New Update Available');
       document.getElementById('updReleaseName').textContent = data.release_name || 'New Release Available';
-      document.getElementById('updCurVer').textContent = data.current_version || '2.9.0';
+      document.getElementById('updCurVer').textContent = data.current_version || '3.0.0';
       document.getElementById('updNewVer').textContent = data.latest_version || '';
       document.getElementById('updNotesBox').textContent = data.notes || '';
       document.getElementById('updateModalOverlay').style.display = 'flex';
