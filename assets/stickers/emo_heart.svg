@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="eh" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FF7AC3"/><stop offset="50%" stop-color="#FF007F"/><stop offset="100%" stop-color="#8A0046"/></linearGradient>
+    <pattern id="chk" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#111"/><rect x="8" y="8" width="8" height="8" fill="#111"/></pattern>
+    <clipPath id="hc"><path d="M64,112 C64,112 14,78 14,44 C14,25 29,14 45,14 C55,14 61,20 64,27 C67,20 73,14 83,14 C99,14 114,25 114,44 C114,78 64,112 64,112 Z"/></clipPath>
+  </defs>
+  <path d="M64,112 C64,112 14,78 14,44 C14,25 29,14 45,14 C55,14 61,20 64,27 C67,20 73,14 83,14 C99,14 114,25 114,44 C114,78 64,112 64,112 Z" fill="url(#eh)" stroke="#FFFFFF" stroke-width="5"/>
+  <rect x="64" y="10" width="56" height="106" fill="url(#chk)" opacity="0.35" clip-path="url(#hc)"/>
+  <ellipse cx="42" cy="36" rx="14" ry="8" transform="rotate(-28 42 36)" fill="#FFFFFF" opacity="0.72"/>
+</svg>

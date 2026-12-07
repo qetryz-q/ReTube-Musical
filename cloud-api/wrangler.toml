@@ -1,0 +1,11 @@
+name = "retube-musical-cloud-api"
+main = "src/index.js"
+compatibility_date = "2024-12-01"
+
+# Переменные окружения задаются через:
+#   wrangler secret put TURSO_URL
+#   wrangler secret put TURSO_AUTH_TOKEN
+# Или через dashboard Cloudflare → Workers → Settings → Variables
+
+[vars]
+ENVIRONMENT = "production"

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ReTube" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#062115</item>
+        <item name="android:statusBarColor">#062115</item>
+        <item name="android:navigationBarColor">#062115</item>
+    </style>
+</resources>

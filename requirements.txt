@@ -1,0 +1,7 @@
+Flask>=3.0
+flask-cors>=4.0
+ytmusicapi>=1.0
+yt-dlp>=2025.1.0
+requests>=2.31
+pywebview>=5.0
+pyinstaller>=6.0

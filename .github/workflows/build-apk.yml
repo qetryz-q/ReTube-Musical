@@ -1,0 +1,54 @@
+name: Build ReTube Musical APK
+
+on:
+  push:
+    branches: [ "main", "master", "android-apk" ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Python 3.11 (for Chaquopy)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Sync ReTube files & icon into Android project
+        run: |
+          mkdir -p android/app/src/main/python/assets
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+          cp -f server.py cloud_sync.py auto_bypass.py debug_logger.py index.html android/app/src/main/python/
+          if [ -d assets ]; then
+            cp -rf assets/* android/app/src/main/python/assets/ || true
+          fi
+          if [ -f assets/app-source.png ]; then
+            cp -f assets/app-source.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          else
+            python3 -c "import zlib,struct; w=h=64; raw=b''.join(b'\x00'+b'\x10\x90\x40\xff'*w for _ in range(h)); chk=lambda t,d: struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff); open('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png','wb').write(b'\x89PNG\r\n\x1a\n'+chk(b'IHDR',struct.pack('!IIBBBBB',w,h,8,6,0,0,0))+chk(b'IDAT',zlib.compress(raw))+chk(b'IEND',b''))"
+          fi
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReTube-Musical-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk

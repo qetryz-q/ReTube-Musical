@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="sea" cx="38%" cy="30%" r="68%"><stop offset="0%" stop-color="#A8F5FF"/><stop offset="45%" stop-color="#19B5E8"/><stop offset="100%" stop-color="#004D80"/></radialGradient>
+    <linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.88"/><stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/></linearGradient>
+    <clipPath id="gc"><circle cx="64" cy="64" r="52"/></clipPath>
+  </defs>
+  <circle cx="64" cy="64" r="52" fill="url(#sea)" stroke="#FFFFFF" stroke-width="4"/>
+  <g clip-path="url(#gc)">
+    <path d="M22,42 C34,26 56,28 60,44 C64,58 46,66 50,82 C54,96 34,104 22,90 Z" fill="#6BE030" stroke="#B8FF80" stroke-width="2"/>
+    <path d="M72,30 C92,26 112,42 108,64 C104,82 86,88 76,72 C68,58 64,44 72,30 Z" fill="#58CE20" stroke="#B8FF80" stroke-width="2"/>
+    <ellipse cx="64" cy="64" rx="52" ry="18" fill="none" stroke="#FFFFFF" stroke-width="1.8" opacity="0.35"/>
+    <ellipse cx="64" cy="64" rx="22" ry="52" fill="none" stroke="#FFFFFF" stroke-width="1.8" opacity="0.35"/>
+    <ellipse cx="64" cy="36" rx="40" ry="22" fill="url(#gl)"/>
+  </g>
+</svg>

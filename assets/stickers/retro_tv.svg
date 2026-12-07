@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="tvs" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#98F2FF"/><stop offset="50%" stop-color="#1E88E5"/><stop offset="100%" stop-color="#0D2C54"/></linearGradient>
+  </defs>
+  <line x1="42" y1="12" x2="58" y2="34" stroke="#E0E8F0" stroke-width="5" stroke-linecap="round"/>
+  <line x1="86" y1="12" x2="70" y2="34" stroke="#E0E8F0" stroke-width="5" stroke-linecap="round"/>
+  <circle cx="42" cy="12" r="5" fill="#FF3B30"/><circle cx="86" cy="12" r="5" fill="#8CE600"/>
+  <rect x="10" y="32" width="108" height="82" rx="12" fill="#3B4856" stroke="#FFFFFF" stroke-width="4"/>
+  <rect x="20" y="42" width="68" height="62" rx="8" fill="url(#tvs)" stroke="#0F1720" stroke-width="3.5"/>
+  <polygon points="46,58 70,73 46,88" fill="#FFFFFF" opacity="0.92"/>
+  <circle cx="102" cy="54" r="7" fill="#D4DCE4" stroke="#182026" stroke-width="2.5"/>
+  <circle cx="102" cy="74" r="7" fill="#D4DCE4" stroke="#182026" stroke-width="2.5"/>
+  <rect x="96" y="88" width="12" height="12" rx="2" fill="#8CE600"/>
+</svg>

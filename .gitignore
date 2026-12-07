@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+*.log
+build/
+dist/
+mytube/node_modules/
+mytube/.cache*/
+android/.gradle/
+android/app/build/
+cookies.txt
+browser.json
+oauth.json
+cloud_token.json
+my_library.json
+vault_cache_*.json
