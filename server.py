@@ -354,7 +354,7 @@ def _cloud_login_if_ready():
         handle = get_google_channel_handle(yt)
         info = yt.get_account_info() or {}
         name = info.get("accountName", "Guest")
-        avatar = (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip() or info.get("accountPhotoUrl", "")
+        avatar = (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip()
         result = cloud_sync.login_or_register(g_uid, handle, name, avatar)
         if result:
             # Восстанавливаем данные из облака
@@ -584,8 +584,9 @@ def sync_cloud_profile():
             "now_playing": payload["now_playing"],
             "custom_name": cp.get("custom_name", ""),
             "tag": cp.get("tag", ""),
-            "avatar_url": payload.get("avatar", ""),
         }
+        if "custom_avatar" in body or cp.get("custom_avatar"):
+            cloud_profile["avatar_url"] = payload.get("avatar", "")
         cloud_sync.push_profile_async(cloud_profile)
     return jsonify({"ok": True, "code": cp["code"], "uid": cp["uid"], "profile": payload})
 
@@ -1158,7 +1159,7 @@ def save_cookie_string():
                 cloud_result = cloud_sync.login_or_register(
                     g_uid, account_handle,
                     info.get("accountName", "Guest"),
-                    (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip() or info.get("accountPhotoUrl", "")
+                    (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip()
                 )
                 if cloud_result:
                     lib = load_local_lib()
@@ -1259,7 +1260,7 @@ def save_headers():
                 cloud_result = cloud_sync.login_or_register(
                     g_uid, account_handle,
                     info.get("accountName", "Guest"),
-                    (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip() or info.get("accountPhotoUrl", "")
+                    (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip()
                 )
                 if cloud_result:
                     lib = load_local_lib()

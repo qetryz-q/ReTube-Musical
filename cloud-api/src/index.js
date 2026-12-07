@@ -188,7 +188,9 @@ async function authSync(db, request) {
       updates.push("name = ?");
       args.push(name);
     }
-    if (avatar_url && avatar_url !== user.avatar_url) {
+    const existingIsCustom = Boolean(user.avatar_url && !user.avatar_url.includes("googleusercontent.com"));
+    const incomingIsGoogle = Boolean(avatar_url && avatar_url.includes("googleusercontent.com"));
+    if (avatar_url && avatar_url !== user.avatar_url && !(existingIsCustom && incomingIsGoogle)) {
       updates.push("avatar_url = ?");
       args.push(avatar_url);
     }
