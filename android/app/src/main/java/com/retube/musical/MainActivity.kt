@@ -156,7 +156,7 @@ class MainActivity : AppCompatActivity() {
                           if (!document.getElementById('rtAndroidAppCss')) {
                             var st = document.createElement('style');
                             st.id = 'rtAndroidAppCss';
-                            st.textContent = 'html, body { overscroll-behavior: none !important; -webkit-tap-highlight-color: transparent; }';
+                            st.textContent = 'html { overflow-y: auto; } body:not(.video-mode) { overflow-y: visible; } * { -webkit-tap-highlight-color: transparent; }';
                             document.head.appendChild(st);
                           }
                           window.pywebview = window.pywebview || {
