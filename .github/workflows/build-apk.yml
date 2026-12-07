@@ -38,17 +38,30 @@ jobs:
             python3 -c "import zlib,struct; w=h=64; raw=b''.join(b'\x00'+b'\x10\x90\x40\xff'*w for _ in range(h)); chk=lambda t,d: struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff); open('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png','wb').write(b'\x89PNG\r\n\x1a\n'+chk(b'IHDR',struct.pack('!IIBBBBB',w,h,8,6,0,0,0))+chk(b'IDAT',zlib.compress(raw))+chk(b'IEND',b''))"
           fi
 
+      - name: Decode signing keystore (if configured)
+        env:
+          KEYSTORE_B64: ${{ secrets.RETUBE_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/retube.jks"
+            echo "RETUBE_KEYSTORE_PATH=$RUNNER_TEMP/retube.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
 
-      - name: Build Debug APK
+      - name: Build Signed Release APK
         working-directory: android
-        run: gradle assembleDebug --no-daemon
+        env:
+          RETUBE_KEYSTORE_PASS: ${{ secrets.RETUBE_KEYSTORE_PASS }}
+          RETUBE_KEY_ALIAS: ${{ secrets.RETUBE_KEY_ALIAS }}
+          RETUBE_KEY_PASS: ${{ secrets.RETUBE_KEY_PASS }}
+        run: gradle assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ReTube-Musical-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk

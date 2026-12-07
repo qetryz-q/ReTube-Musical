@@ -12,17 +12,35 @@ android {
         applicationId = "com.retube.musical"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "2.9.0"
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1) + 10
+        versionName = "2.9." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val ksPath = System.getenv("RETUBE_KEYSTORE_PATH")
+            if (!ksPath.isNullOrEmpty() && file(ksPath).exists()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("RETUBE_KEYSTORE_PASS") ?: ""
+                keyAlias = System.getenv("RETUBE_KEY_ALIAS") ?: "retube"
+                keyPassword = System.getenv("RETUBE_KEY_PASS") ?: ""
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            val ksPath = System.getenv("RETUBE_KEYSTORE_PATH")
+            signingConfig = if (!ksPath.isNullOrEmpty() && file(ksPath).exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
         debug {
             isMinifyEnabled = false
