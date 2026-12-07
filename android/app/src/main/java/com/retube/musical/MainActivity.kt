@@ -12,28 +12,39 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var webView: WebView
     private lateinit var splashLayout: LinearLayout
     private lateinit var statusText: TextView
+    private var loginOverlay: LinearLayout? = null
+    private var loginWebView: WebView? = null
+    private var loginWatching = false
+    private var loginSaving = false
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private val handler = Handler(Looper.getMainLooper())
     private var loaded = false
@@ -46,6 +57,24 @@ class MainActivity : AppCompatActivity() {
         if (cb == null) return@registerForActivityResult
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         cb.onReceiveValue(uris)
+    }
+
+    inner class AndroidBridge {
+        @JavascriptInterface
+        fun openGoogleLogin() {
+            runOnUiThread { openGoogleLoginOverlay() }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            if (url.startsWith("http://") || url.startsWith("https://")) {
+                runOnUiThread {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Exception) {}
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -65,7 +94,7 @@ class MainActivity : AppCompatActivity() {
         val svcIntent = Intent(this, ReTubeService::class.java)
         ContextCompat.startForegroundService(this, svcIntent)
 
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#062115")) }
+        rootLayout = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#062115")) }
 
         webView = WebView(this).apply {
             visibility = View.INVISIBLE
@@ -82,10 +111,24 @@ class MainActivity : AppCompatActivity() {
             }
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            addJavascriptInterface(AndroidBridge(), "AndroidBridge")
 
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    view?.evaluateJavascript(
+                        """
+                        (function(){
+                          window.pywebview = window.pywebview || {
+                            api: {
+                              open_google_login: function(){ AndroidBridge.openGoogleLogin(); return Promise.resolve({ok:true}); },
+                              open_external_url: function(u){ AndroidBridge.openExternalUrl(String(u||'')); return Promise.resolve({ok:true}); }
+                            }
+                          };
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
                     splashLayout.visibility = View.GONE
                     webView.visibility = View.VISIBLE
                 }
@@ -137,11 +180,180 @@ class MainActivity : AppCompatActivity() {
         splashLayout.addView(statusText)
         splashLayout.addView(bar)
 
-        root.addView(webView)
-        root.addView(splashLayout)
-        setContentView(root)
+        rootLayout.addView(webView)
+        rootLayout.addView(splashLayout)
+        setContentView(rootLayout)
 
         waitForServer(0)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openGoogleLoginOverlay() {
+        if (loginOverlay != null) return
+        loginWatching = true
+        loginSaving = false
+
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0B1A12"))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#0F2D1D"))
+            setPadding(24, 18, 18, 18)
+        }
+        val headerTitle = TextView(this).apply {
+            text = "Вход в YouTube Music"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val doneBtn = Button(this).apply {
+            text = "Готово"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#38A828"))
+            setOnClickListener { tryCaptureCookies(force = true) }
+        }
+        val closeBtn = Button(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#A82828"))
+            setOnClickListener { closeGoogleLoginOverlay() }
+        }
+        topBar.addView(headerTitle)
+        topBar.addView(doneBtn)
+        topBar.addView(closeBtn)
+
+        val lWeb = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                // Убираем "; wv", чтобы Google не блокировал вход ошибкой disallowed_useragent
+                userAgentString = userAgentString.replace("; wv", "")
+            }
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (url != null && url.contains("music.youtube.com")) {
+                        tryCaptureCookies(force = false)
+                    }
+                }
+            }
+        }
+
+        overlay.addView(topBar)
+        overlay.addView(lWeb)
+        rootLayout.addView(overlay)
+        loginOverlay = overlay
+        loginWebView = lWeb
+
+        lWeb.loadUrl("https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com")
+        scheduleCookieWatch()
+    }
+
+    private fun scheduleCookieWatch() {
+        if (!loginWatching || loginOverlay == null) return
+        handler.postDelayed({
+            if (!loginWatching || loginOverlay == null) return@postDelayed
+            val curUrl = loginWebView?.url ?: ""
+            if (curUrl.contains("music.youtube.com")) {
+                tryCaptureCookies(force = false)
+            }
+            if (loginWatching) scheduleCookieWatch()
+        }, 900)
+    }
+
+    private fun collectMergedYouTubeCookies(): String {
+        val cm = CookieManager.getInstance()
+        cm.flush()
+        val map = LinkedHashMap<String, String>()
+        val urls = listOf(
+            "https://music.youtube.com",
+            "https://www.youtube.com",
+            "https://youtube.com"
+        )
+        for (u in urls) {
+            val raw = cm.getCookie(u) ?: continue
+            for (part in raw.split(";")) {
+                val p = part.trim()
+                val eq = p.indexOf('=')
+                if (eq > 0) {
+                    map[p.substring(0, eq).trim()] = p.substring(eq + 1).trim()
+                }
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun tryCaptureCookies(force: Boolean) {
+        if (loginSaving) return
+        val cookieStr = collectMergedYouTubeCookies()
+        val hasSap = cookieStr.contains("SAPISID=") || cookieStr.contains("__Secure-3PAPISID=")
+        if (!hasSap) {
+            if (force) {
+                Toast.makeText(this, "Сначала войди в аккаунт Google и дождись загрузки YouTube Music", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        loginSaving = true
+        loginWatching = false
+        Thread {
+            var ok = false
+            var errMsg = ""
+            try {
+                val conn = URL("http://127.0.0.1:5000/api/save_cookie_string").openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conn.doOutput = true
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                val payload = JSONObject().put("cookie", cookieStr).toString()
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
+                ok = conn.responseCode in 200..299
+                if (!ok) errMsg = "HTTP ${conn.responseCode}"
+                conn.disconnect()
+            } catch (e: Exception) {
+                errMsg = e.message ?: "error"
+            }
+            runOnUiThread {
+                loginSaving = false
+                if (ok) {
+                    Toast.makeText(this, "Вход выполнен! Куки сохранены", Toast.LENGTH_SHORT).show()
+                    closeGoogleLoginOverlay()
+                    webView.reload()
+                } else {
+                    Toast.makeText(this, "Не удалось сохранить куки: $errMsg", Toast.LENGTH_LONG).show()
+                    if (!force) {
+                        loginWatching = true
+                        scheduleCookieWatch()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun closeGoogleLoginOverlay() {
+        loginWatching = false
+        loginSaving = false
+        loginWebView?.stopLoading()
+        loginWebView?.destroy()
+        loginWebView = null
+        loginOverlay?.let { rootLayout.removeView(it) }
+        loginOverlay = null
     }
 
     private fun waitForServer(attempt: Int) {
@@ -171,6 +383,15 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (loginOverlay != null) {
+            val lw = loginWebView
+            if (lw != null && lw.canGoBack()) {
+                lw.goBack()
+            } else {
+                closeGoogleLoginOverlay()
+            }
+            return
+        }
         if (::webView.isInitialized && webView.canGoBack()) {
             webView.goBack()
         } else {
