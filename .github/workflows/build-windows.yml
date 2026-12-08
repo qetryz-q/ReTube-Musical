@@ -1,0 +1,66 @@
+name: Build ReTube Musical Windows EXE
+
+on:
+  push:
+    branches: [ "main", "master", "android-apk" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -U yt-dlp
+
+      - name: Build Portable One-File EXE
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v3.0.1" }
+          $exeName = "ReTubeMusical-Portable-$tag"
+          echo "EXE_NAME=$exeName" >> $env:GITHUB_ENV
+          python -m PyInstaller --noconfirm --clean --windowed --onefile `
+            --name "$exeName" `
+            --icon "assets\app.ico" `
+            --add-data "index.html;." `
+            --add-data "assets;assets" `
+            --collect-data ytmusicapi `
+            desktop_app.py
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReTube-Musical-Windows-EXE
+          path: dist/${{ env.EXE_NAME }}.exe
+
+      - name: Attach EXE to GitHub Release (on tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $exePath = "dist\$env:EXE_NAME.exe"
+          gh release view "$env:TAG" *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:TAG" "$exePath" --clobber
+          } else {
+            gh release create "$env:TAG" "$exePath" `
+              --title "ReTube Musical $env:TAG" `
+              --notes-file RELEASE_NOTES.md
+          }

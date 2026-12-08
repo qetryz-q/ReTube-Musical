@@ -1879,10 +1879,11 @@ def check_github_update():
             tag = (rel.get("tag_name") or "").lstrip("vV")
             if tag and parse_ver_tuple(tag) > parse_ver_tuple(APP_VERSION):
                 dl_url = rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"
-                if os.environ.get("RETUBE_ANDROID_APK") == "1":
+                wanted_ext = ".apk" if os.environ.get("RETUBE_ANDROID_APK") == "1" else (".exe" if sys.platform == "win32" else "")
+                if wanted_ext:
                     for asset in (rel.get("assets") or []):
                         aname = str(asset.get("name") or "").lower()
-                        if aname.endswith(".apk") and asset.get("browser_download_url"):
+                        if aname.endswith(wanted_ext) and asset.get("browser_download_url"):
                             dl_url = asset["browser_download_url"]
                             break
                 return jsonify({
