@@ -6581,8 +6581,10 @@
     }
     if (ctrl.dataset.stkId === sel.id && document.getElementById('stkSizeInput')) {
       const sInp = document.getElementById('stkSizeInput');
+      const sNum = document.getElementById('stkSizeNum');
       const rInp = document.getElementById('stkRotInput');
       if (document.activeElement !== sInp) sInp.value = sel.size;
+      if (sNum && document.activeElement !== sNum) sNum.value = sel.size;
       if (document.activeElement !== rInp) rInp.value = sel.rot;
       const sLbl = document.getElementById('stkSizeVal');
       const rLbl = document.getElementById('stkRotVal');
@@ -6595,7 +6597,7 @@
     ctrl.dataset.stkId = sel.id;
     ctrl.innerHTML = `
       <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:10px;">
-        <label>Size: <b id="stkSizeVal" style="display:inline-block;width:42px;text-align:right;font-variant-numeric:tabular-nums;">${sel.size}px</b> <input id="stkSizeInput" type="range" min="24" max="130" step="1" value="${sel.size}" oninput="updateSelectedStickerProp('size', this.value)" style="width:92px;"></label>
+        <label>Size: <input id="stkSizeNum" type="number" class="retro-input" min="16" max="260" value="${sel.size}" oninput="var v=Math.max(16,Math.min(260,parseInt(this.value,10)||54)); updateSelectedStickerProp('size', v); var r=document.getElementById('stkSizeInput'); if(r) r.value=v;" style="width:52px; padding:1px 4px; text-align:right;"><span id="stkSizeVal" style="display:none;">${sel.size}px</span>px <input id="stkSizeInput" type="range" min="16" max="260" step="1" value="${sel.size}" oninput="updateSelectedStickerProp('size', this.value); var n=document.getElementById('stkSizeNum'); if(n) n.value=this.value;" style="width:96px;"></label>
         <label>Rotate: <b id="stkRotVal" style="display:inline-block;width:38px;text-align:right;font-variant-numeric:tabular-nums;">${sel.rot}&deg;</b> <input id="stkRotInput" type="range" min="-180" max="180" step="1" value="${sel.rot}" oninput="updateSelectedStickerProp('rot', this.value)" style="width:92px;"></label>
         <span>Layer (z=<span id="stkLayerVal" style="display:inline-block;width:16px;text-align:center;font-variant-numeric:tabular-nums;">${sel.z || 1}</span>):</span>
         <button class="btn-classic" onclick="moveStickerLayer(1)">Layer Up</button>
@@ -8280,8 +8282,10 @@
       setTimeout(resizeVideoPane, 120);
       const fr = document.getElementById('mytubeFrame');
       if (fr && !frameLoaded) {
-        fr.src = MYTUBE_URL;
         frameLoaded = true;
+        fetch('/api/mytube/status').then(r => r.json()).then(st => {
+          fr.src = (st && st.running) ? MYTUBE_URL : '/video';
+        }).catch(() => { fr.src = '/video'; });
       } else {
         pushThemeToVideo();
         pushProfileToVideo();

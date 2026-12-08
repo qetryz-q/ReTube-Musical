@@ -102,7 +102,7 @@ def serve_assets(subpath):
 def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
-APP_VERSION = "3.0.1"
+APP_VERSION = "3.0.2"
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -2375,6 +2375,305 @@ def api_yt_rate():
         return jsonify({"ok": True, "rating": rating})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+# ── Встроенный Python-движок ReTube Video (для APK и Windows EXE без Node.js) ──
+_PY_VIDEO_CACHE = {}
+_PY_VIDEO_LOCK = threading.Lock()
+
+@app.route("/api/video/search")
+def api_py_video_search():
+    q = (request.args.get("q") or "").strip()
+    query_str = f"ytsearch18:{q}" if q else "ytsearch18:music video official 2026"
+    bp_url = auto_bypass.get_proxy_url()
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": "in_playlist",
+        "skip_download": True,
+        "socket_timeout": 10,
+        "nocheckcertificate": True,
+    }
+    if bp_url:
+        opts["proxy"] = bp_url
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            res = ydl.extract_info(query_str, download=False) or {}
+        items = []
+        for e in (res.get("entries") or []):
+            vid = e.get("id") or ""
+            if not vid or len(vid) != 11:
+                continue
+            thumbs = e.get("thumbnails") or []
+            thumb = thumbs[-1].get("url") if thumbs else f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
+            dur = int(e.get("duration") or 0)
+            dur_txt = f"{dur // 60}:{dur % 60:02d}" if dur > 0 else ""
+            items.append({
+                "id": vid,
+                "title": e.get("title") or vid,
+                "author": e.get("channel") or e.get("uploader") or "",
+                "views": e.get("view_count") or 0,
+                "duration": dur_txt,
+                "thumb": thumb,
+            })
+        return jsonify({"ok": True, "items": items})
+    except Exception as e:
+        debug_logger.log(f"[PYVIDEO] search err: {str(e)[:140]}")
+        return jsonify({"ok": False, "error": str(e)[:180], "items": []}), 500
+
+@app.route("/api/video/watch/<video_id>")
+def api_py_video_watch(video_id):
+    vid = re.sub(r"[^a-zA-Z0-9_-]", "", str(video_id or ""))
+    if len(vid) != 11:
+        return jsonify({"ok": False, "error": "Invalid video ID"}), 400
+    now_t = time.time()
+    cached = _PY_VIDEO_CACHE.get(vid)
+    if cached and cached["exp"] > now_t:
+        return jsonify(cached["public"])
+
+    url = f"https://www.youtube.com/watch?v={vid}"
+    modes = ["default_nocookies", "android_vr"]
+    if os.path.exists(COOKIES_FILE):
+        modes.extend(["cookies", "cookies_tv"])
+
+    info = None
+    last_err = None
+    with _YDL_FG_LOCK:
+        for mode in modes:
+            try:
+                ydl = _get_ydl_instance(mode, slot="fg")
+                cand = ydl.extract_info(url, download=False)
+                if cand and cand.get("formats"):
+                    prog = [
+                        f for f in cand["formats"]
+                        if f.get("url")
+                        and "m3u8" not in str(f.get("protocol") or "")
+                        and "sabr" not in str(f.get("protocol") or "")
+                        and f.get("vcodec") not in (None, "none")
+                        and f.get("acodec") not in (None, "none")
+                    ]
+                    if prog:
+                        info = cand
+                        break
+                    if info is None:
+                        info = cand
+            except Exception as e:
+                last_err = e
+                debug_logger.log(f"[PYVIDEO] watch {vid} ({mode}) failed: {str(e)[:120]}")
+
+    if not info:
+        return jsonify({"ok": False, "error": str(last_err or "Video unavailable")[:200]}), 500
+
+    base_hdrs = dict(info.get("http_headers") or {"User-Agent": "Mozilla/5.0"})
+    prog_fmts = []
+    for f in (info.get("formats") or []):
+        u = f.get("url")
+        proto = str(f.get("protocol") or "")
+        if not u or "m3u8" in proto or "sabr" in proto or ".m3u8" in u:
+            continue
+        if f.get("vcodec") not in (None, "none") and f.get("acodec") not in (None, "none"):
+            h = int(f.get("height") or 360)
+            ext = str(f.get("ext") or "mp4").lower()
+            mime = "video/webm" if ext == "webm" else "video/mp4"
+            prog_fmts.append((h, 1 if ext == "mp4" else 0, u, dict(f.get("http_headers") or base_hdrs), mime))
+
+    prog_fmts.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    by_h = {}
+    qualities = []
+    for h, _, u, hdrs, mime in prog_fmts:
+        if h not in by_h:
+            by_h[h] = (u, hdrs, mime)
+            qualities.append({"height": h, "label": f"{h}p", "url": f"/api/video/stream/{vid}?h={h}"})
+
+    if not qualities:
+        return jsonify({"ok": False, "error": "No direct playable video formats found"}), 500
+
+    pub = {
+        "ok": True,
+        "id": vid,
+        "title": info.get("title") or vid,
+        "author": info.get("channel") or info.get("uploader") or "",
+        "views": info.get("view_count") or 0,
+        "description": (info.get("description") or "")[:1200],
+        "thumb": info.get("thumbnail") or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+        "qualities": qualities,
+    }
+    with _PY_VIDEO_LOCK:
+        if len(_PY_VIDEO_CACHE) > 24:
+            _PY_VIDEO_CACHE.pop(next(iter(_PY_VIDEO_CACHE)), None)
+        _PY_VIDEO_CACHE[vid] = {"exp": now_t + 3600, "streams": by_h, "public": pub}
+    return jsonify(pub)
+
+@app.route("/api/video/stream/<video_id>")
+def api_py_video_stream(video_id):
+    vid = re.sub(r"[^a-zA-Z0-9_-]", "", str(video_id or ""))
+    h = int(request.args.get("h") or 0)
+    entry = _PY_VIDEO_CACHE.get(vid)
+    if not entry or entry["exp"] <= time.time():
+        resp = api_py_video_watch(vid)
+        entry = _PY_VIDEO_CACHE.get(vid)
+        if not entry:
+            return resp
+    streams = entry["streams"]
+    picked = streams.get(h) or next(iter(streams.values()), None)
+    if not picked:
+        return Response("No stream", status=404)
+    target_url, hdrs, mime = picked
+    req_hdrs = dict(hdrs or {})
+    rng = request.headers.get("Range")
+    if rng:
+        req_hdrs["Range"] = rng
+    try:
+        r = HTTP_SESSION.get(target_url, headers=req_hdrs, stream=True, timeout=(8, 25))
+        resp_hdrs = {
+            "Accept-Ranges": "bytes",
+            "Content-Type": r.headers.get("Content-Type", mime),
+            "Cache-Control": "no-store",
+        }
+        for k in ("Content-Length", "Content-Range"):
+            if k in r.headers:
+                resp_hdrs[k] = r.headers[k]
+        return Response(r.iter_content(chunk_size=131072), status=r.status_code, headers=resp_hdrs)
+    except Exception as e:
+        debug_logger.log(f"[PYVIDEO] stream {vid} err: {str(e)[:120]}")
+        return Response("Stream error", status=502)
+
+_PY_VIDEO_HTML = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ReTube Video</title>
+<style>
+  :root {
+    --bg-page:#0d1420; --bg-box:#162030; --bg-alt:#1e2b40; --border-main:#4b79b8;
+    --border-box:#365078; --text-main:#ffffff; --text-link:#7ce8ff; --text-sub:#b0c4de;
+    --font-main:"Segoe UI",Tahoma,Arial,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:10px; background:var(--bg-page); color:var(--text-main); font-family:var(--font-main); font-size:13px; }
+  .bar { display:flex; gap:6px; margin-bottom:10px; position:sticky; top:0; z-index:5; background:var(--bg-page); padding:4px 0; }
+  input { flex:1; padding:8px 10px; background:var(--bg-box); color:var(--text-main); border:1.5px solid var(--border-main); border-radius:4px; font-size:13px; }
+  button { padding:8px 12px; background:var(--bg-alt); color:var(--text-main); border:1.5px solid var(--border-main); border-radius:4px; font-weight:bold; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(165px, 1fr)); gap:10px; }
+  .card { background:var(--bg-box); border:1px solid var(--border-box); border-radius:6px; overflow:hidden; cursor:pointer; display:flex; flex-direction:column; }
+  .thumb-wrap { position:relative; aspect-ratio:16/9; background:#000; }
+  .thumb-wrap img { width:100%; height:100%; object-fit:cover; display:block; }
+  .dur { position:absolute; right:4px; bottom:4px; background:rgba(0,0,0,0.82); color:#fff; font-size:10px; padding:1px 4px; border-radius:3px; }
+  .meta { padding:7px; }
+  .ttl { font-weight:bold; font-size:12px; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--text-link); }
+  .sub { font-size:10.5px; color:var(--text-sub); margin-top:4px; }
+  #playerBox { display:none; margin-bottom:14px; background:var(--bg-box); border:1.5px solid var(--border-main); border-radius:8px; padding:8px; }
+  video { width:100%; max-height:62vh; background:#000; border-radius:6px; display:block; }
+  .p-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:8px; flex-wrap:wrap; }
+  .q-btns { display:flex; gap:5px; flex-wrap:wrap; }
+  .q-btns button.active { background:var(--border-main); color:#fff; }
+  .desc { margin-top:8px; font-size:11.5px; color:var(--text-sub); white-space:pre-wrap; max-height:120px; overflow-y:auto; padding:6px; background:var(--bg-alt); border-radius:4px; }
+  .msg { text-align:center; padding:24px 10px; color:var(--text-sub); }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <input id="q" type="text" placeholder="Поиск видео на YouTube..." onkeydown="if(event.key==='Enter') doSearch()">
+    <button onclick="doSearch()">Найти</button>
+  </div>
+  <div id="playerBox">
+    <video id="vidEl" controls playsinline autoplay></video>
+    <div class="p-head">
+      <div>
+        <div id="pTitle" style="font-weight:bold; font-size:14px;"></div>
+        <div id="pAuthor" style="font-size:11px; color:var(--text-sub);"></div>
+      </div>
+      <div style="display:flex; gap:6px; align-items:center;">
+        <div class="q-btns" id="qBtns"></div>
+        <button onclick="closePlayer()">✕ Закрыть</button>
+      </div>
+    </div>
+    <div class="desc" id="pDesc"></div>
+  </div>
+  <div id="results" class="grid"></div>
+<script>
+  window.addEventListener('message', (ev) => {
+    const d = ev.data || {};
+    if (d.type === 'retube:theme' && d.vars) {
+      for (const [k, v] of Object.entries(d.vars)) {
+        if (v) document.documentElement.style.setProperty(k, v);
+      }
+    }
+  });
+  function esc(s){ return String(s||'').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+  async function doSearch(initial) {
+    const q = initial ? '' : document.getElementById('q').value.trim();
+    const resEl = document.getElementById('results');
+    resEl.innerHTML = '<div class="msg" style="grid-column:1/-1;">Загрузка видео...</div>';
+    try {
+      const r = await fetch('/api/video/search?q=' + encodeURIComponent(q));
+      const data = await r.json();
+      const items = data.items || [];
+      if (!items.length) {
+        resEl.innerHTML = '<div class="msg" style="grid-column:1/-1;">Ничего не найдено. Попробуй другой запрос.</div>';
+        return;
+      }
+      resEl.innerHTML = items.map(it => {
+        const th = '/api/img_proxy?url=' + encodeURIComponent(it.thumb || '');
+        return `<div class="card" onclick="openVideo('${it.id}')">
+          <div class="thumb-wrap"><img src="${th}" loading="lazy" alt="">${it.duration ? `<span class="dur">${esc(it.duration)}</span>` : ''}</div>
+          <div class="meta"><div class="ttl">${esc(it.title)}</div><div class="sub">${esc(it.author)}</div></div>
+        </div>`;
+      }).join('');
+    } catch (e) {
+      resEl.innerHTML = '<div class="msg" style="grid-column:1/-1;">Ошибка поиска: ' + esc(e.message || e) + '</div>';
+    }
+  }
+  async function openVideo(id) {
+    const box = document.getElementById('playerBox');
+    const v = document.getElementById('vidEl');
+    box.style.display = 'block';
+    document.getElementById('pTitle').textContent = 'Загрузка потока...';
+    document.getElementById('pAuthor').textContent = '';
+    document.getElementById('pDesc').textContent = '';
+    document.getElementById('qBtns').innerHTML = '';
+    v.removeAttribute('src'); v.load();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      const r = await fetch('/api/video/watch/' + encodeURIComponent(id));
+      const d = await r.json();
+      if (!r.ok || !d.ok) {
+        document.getElementById('pTitle').textContent = 'Ошибка: ' + (d.error || 'Не удалось загрузить видео');
+        return;
+      }
+      document.getElementById('pTitle').textContent = d.title || id;
+      document.getElementById('pAuthor').textContent = d.author || '';
+      document.getElementById('pDesc').textContent = d.description || '';
+      const qs = d.qualities || [];
+      const qb = document.getElementById('qBtns');
+      qb.innerHTML = qs.map((q, idx) => `<button class="${idx===0?'active':''}" onclick="switchQ('${q.url}', this)">${esc(q.label)}</button>`).join('');
+      if (qs[0]) { v.src = qs[0].url; v.play().catch(()=>{}); }
+    } catch (e) {
+      document.getElementById('pTitle').textContent = 'Ошибка загрузки: ' + (e.message || e);
+    }
+  }
+  function switchQ(url, btn) {
+    const v = document.getElementById('vidEl');
+    const t = v.currentTime || 0;
+    document.querySelectorAll('#qBtns button').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    v.src = url;
+    v.addEventListener('loadedmetadata', () => { try { v.currentTime = t; } catch {} v.play().catch(()=>{}); }, { once: true });
+  }
+  function closePlayer() {
+    const v = document.getElementById('vidEl');
+    v.pause(); v.removeAttribute('src'); v.load();
+    document.getElementById('playerBox').style.display = 'none';
+  }
+  doSearch(true);
+</script>
+</body>
+</html>"""
+
+@app.route("/video")
+def py_video_page():
+    return Response(_PY_VIDEO_HTML, mimetype="text/html; charset=utf-8")
 
 @app.route("/api/mytube/status")
 def api_mytube_status():
