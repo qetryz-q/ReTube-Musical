@@ -18,6 +18,61 @@ CORS(app)
 def favicon():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "app.ico")
 
+@app.route("/api/stickers/resolve_url", methods=["POST"])
+def api_resolve_sticker_url():
+    body = request.json or {}
+    raw_url = str(body.get("url") or "").strip()
+    if not raw_url or not (raw_url.startswith("http://") or raw_url.startswith("https://")):
+        return jsonify({"ok": False, "error": "Ссылка должна начинаться с http:// или https://"}), 400
+    ua_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,image/avif,image/webp,image/*,*/*;q=0.8",
+    }
+    try:
+        r = IMG_SESSION.get(raw_url, headers=ua_headers, timeout=12, allow_redirects=True, stream=True)
+        final_url = r.url or raw_url
+        ct = (r.headers.get("Content-Type") or "").lower()
+        if ct.startswith("image/"):
+            r.close()
+            return jsonify({"ok": True, "url": final_url})
+        html_bytes = r.raw.read(350000, decode_content=True) if r.raw else r.content[:350000]
+        r.close()
+        html_txt = html_bytes.decode("utf-8", errors="ignore")
+
+        m_pin = re.search(r"https://i\.pinimg\.com/(?:originals|736x|564x)/[a-zA-Z0-9/_-]+\.(?:png|webp|gif|jpe?g)", html_txt)
+        if m_pin:
+            return jsonify({"ok": True, "url": m_pin.group(0)})
+        for pat in (
+            r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+            r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+property=["\']og:image["\']',
+            r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\'](https?://[^"\']+)["\']',
+            r'<meta[^>]+content=["\'](https?://[^"\']+)["\'][^>]+name=["\']twitter:image["\']',
+        ):
+            m = re.search(pat, html_txt, re.I)
+            if m:
+                found = m.group(1).replace("&amp;", "&")
+                return jsonify({"ok": True, "url": found})
+        return jsonify({"ok": False, "error": "По этой ссылке не найдена картинка. Используй прямую ссылку на PNG/GIF/JPG или загрузи файл с телефона."}), 400
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"Не удалось открыть ссылку: {str(e)[:120]}"}), 502
+
+@app.route("/api/stickers/upload", methods=["POST"])
+def api_upload_custom_sticker():
+    f = request.files.get("file")
+    if not f or not f.filename:
+        return jsonify({"ok": False, "error": "Файл не выбран"}), 400
+    ext = os.path.splitext(f.filename)[1].lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+        return jsonify({"ok": False, "error": "Поддерживаются PNG, JPG, WEBP, GIF"}), 400
+    raw = f.read()
+    if not raw or len(raw) > 10 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "Файл пустой или больше 10 МБ"}), 400
+    mime = f.mimetype or mimetypes.guess_type(f.filename)[0] or "image/png"
+    url, host, err = _upload_image_to_public_host(f.filename, raw, mime)
+    if not url:
+        return jsonify({"ok": False, "error": f"Ошибка загрузки ({err})"}), 502
+    return jsonify({"ok": True, "url": url, "host": host})
+
 @app.route("/api/stickers/list")
 def api_list_custom_stickers():
     folder = os.path.join(APP_DIR, "assets", "stickers")

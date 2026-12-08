@@ -6412,12 +6412,55 @@
     scheduleAutoProfileSync();
   }
 
-  function addCustomUrlSticker() {
+  async function addCustomUrlSticker() {
     const inp = document.getElementById('customStickerUrl');
     const url = inp ? inp.value.trim() : '';
     if (!url) return;
-    inp.value = '';
-    addBannerSticker(url);
+    const btn = document.getElementById('addStickerUrlBtn');
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+    try {
+      const r = await fetch('/api/stickers/resolve_url', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ url })
+      });
+      const data = await r.json();
+      if (!r.ok || !data.ok || !data.url) {
+        alert(data.error || 'Не удалось извлечь картинку из этой ссылки.');
+        return;
+      }
+      inp.value = '';
+      addBannerSticker(data.url);
+    } catch (e) {
+      alert('Ошибка проверки ссылки: ' + (e.message || e));
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt || '+ Add URL'; }
+    }
+  }
+
+  async function uploadCustomStickerFile(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const btn = document.getElementById('uploadStickerBtn');
+    const oldTxt = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Загрузка...'; }
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch('/api/stickers/upload', { method: 'POST', body: fd });
+      const data = await r.json();
+      if (!r.ok || !data.ok || !data.url) {
+        alert(data.error || 'Не удалось загрузить стикер.');
+        return;
+      }
+      addBannerSticker(data.url);
+    } catch (e) {
+      alert('Ошибка загрузки: ' + (e.message || e));
+    } finally {
+      inputEl.value = '';
+      if (btn) { btn.disabled = false; btn.textContent = oldTxt || 'Upload PNG/GIF'; }
+    }
   }
 
   function selectBannerSticker(id) {
@@ -7166,9 +7209,11 @@
         <div id="stickerPaletteGrid" class="sticker-palette">
           ${renderStickerPaletteHtml()}
         </div>
-        <div style="display:flex; gap:4px; margin-top:6px;">
-          <input type="text" id="customStickerUrl" class="retro-input" style="flex:1;" placeholder="Paste custom transparent PNG image URL...">
-          <button class="btn-classic" onclick="addCustomUrlSticker()">+ Add PNG URL</button>
+        <div style="display:flex; gap:4px; margin-top:6px; flex-wrap:wrap;">
+          <input type="text" id="customStickerUrl" class="retro-input" style="flex:1; min-width:140px;" placeholder="Ссылка на PNG/GIF или Pinterest (pin.it)...">
+          <button class="btn-classic" id="addStickerUrlBtn" onclick="addCustomUrlSticker()">+ Add URL</button>
+          <input type="file" id="customStickerFileInput" accept="image/png,image/gif,image/webp,image/jpeg" style="display:none;" onchange="uploadCustomStickerFile(this)">
+          <button class="btn-green" id="uploadStickerBtn" onclick="document.getElementById('customStickerFileInput').click()">&#8679; Upload PNG/GIF</button>
         </div>
         <div id="stickerInspectorBox" style="margin-top:6px; padding:5px; background:var(--bg-box); border:1px solid #CCC;"></div>
       </div>
