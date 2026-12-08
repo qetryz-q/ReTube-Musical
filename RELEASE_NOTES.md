@@ -1,6 +1,7 @@
-## ReTube Musical v3.0.2 — Built-in Video Engine (APK & EXE) & Custom Sticker Sizes
+## ReTube Musical v3.0.3 — Full Original MyTube Inside APK & Windows EXE
 
-- **Встроенный ReTube Video без Node.js**: вкладка «▶ ReTube» теперь работает и в Android APK, и в Windows Portable EXE (автоматически переключается на встроенный Python-движок `/video`, если `mytube` не запущен).
-- **Пользовательский размер стикеров**: можно задать любой размер от `16px` до `260px` (ползунком или вводом числа вручную).
-- **Стикеры с Pinterest / любых ссылок + загрузка PNG/GIF с телефона**.
-- **Защита облачного профиля**: фоновая синхронизация больше не может откатить новые украшения профиля при работе с нескольких устройств.
+- **Оригинальный ReTube Video (`mytube`) теперь встроен прямо в Android APK и Windows Portable EXE**:
+  - В Android APK встроен официальный движок `nodejs-mobile` (`libnode.so`) + твой `mytube/server.mjs` на порту `3000`.
+  - В Windows Portable EXE вшиты `node.exe` и `mytube/` — полноценный YouTube работает из коробки даже без установленного Node.js.
+- **Пользовательский размер стикеров (`16px`–`260px`)** + загрузка PNG/GIF с телефона и авто-извлечение картинок из ссылок Pinterest.
+- **Защита облачного профиля** от случайного сброса и полноценные заявки в друзья (Принять / Отклонить).

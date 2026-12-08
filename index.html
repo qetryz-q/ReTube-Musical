@@ -8283,9 +8283,20 @@
       const fr = document.getElementById('mytubeFrame');
       if (fr && !frameLoaded) {
         frameLoaded = true;
-        fetch('/api/mytube/status').then(r => r.json()).then(st => {
-          fr.src = (st && st.running) ? MYTUBE_URL : '/video';
-        }).catch(() => { fr.src = '/video'; });
+        (function waitMyTube(tries) {
+          fetch('/api/mytube/status').then(r => r.json()).then(st => {
+            if (st && st.running) {
+              fr.src = MYTUBE_URL;
+            } else if (tries < 25) {
+              setTimeout(() => waitMyTube(tries + 1), 400);
+            } else {
+              fr.src = MYTUBE_URL;
+            }
+          }).catch(() => {
+            if (tries < 25) setTimeout(() => waitMyTube(tries + 1), 400);
+            else fr.src = MYTUBE_URL;
+          });
+        })(0);
       } else {
         pushThemeToVideo();
         pushProfileToVideo();

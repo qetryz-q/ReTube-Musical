@@ -28,18 +28,31 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Sync ReTube files & icon into Android project
+      - name: Setup Node.js 18 (for mytube)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+
+      - name: Download nodejs-mobile v18.20.4 Android binaries
+        run: |
+          mkdir -p android/app/libnode
+          curl -fsSL "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip" -o /tmp/nodejs-mobile.zip
+          unzip -q -o /tmp/nodejs-mobile.zip -d android/app/libnode
+
+      - name: Sync ReTube Python & mytube Node.js files into Android project
         run: |
           mkdir -p android/app/src/main/python/assets
+          mkdir -p android/app/src/main/assets/mytube
           mkdir -p android/app/src/main/res/mipmap-xxxhdpi
           cp -f server.py cloud_sync.py auto_bypass.py debug_logger.py index.html android/app/src/main/python/
           if [ -d assets ]; then
             cp -rf assets/* android/app/src/main/python/assets/ || true
           fi
+          (cd mytube && npm ci --omit=dev)
+          cp -f mytube/server.mjs mytube/package.json android/app/src/main/assets/mytube/
+          cp -rf mytube/public mytube/node_modules android/app/src/main/assets/mytube/
           if [ -f assets/app-source.png ]; then
             cp -f assets/app-source.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
-          else
-            python3 -c "import zlib,struct; w=h=64; raw=b''.join(b'\x00'+b'\x10\x90\x40\xff'*w for _ in range(h)); chk=lambda t,d: struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff); open('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png','wb').write(b'\x89PNG\r\n\x1a\n'+chk(b'IHDR',struct.pack('!IIBBBBB',w,h,8,6,0,0,0))+chk(b'IDAT',zlib.compress(raw))+chk(b'IEND',b''))"
           fi
 
       - name: Decode signing keystore (if configured)
@@ -81,5 +94,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_NAME" --clobber
           else
-            gh release create "$TAG" "$APK_NAME"               --title "ReTube Musical ${TAG} — Android Edition & Full Custom Themes"               --notes-file RELEASE_NOTES.md
+            gh release create "$TAG" "$APK_NAME"               --title "ReTube Musical ${TAG} — Full MyTube Video in APK & EXE"               --notes-file RELEASE_NOTES.md
           fi

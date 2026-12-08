@@ -57,6 +57,7 @@ class ReTubeService : Service() {
             startForeground(NOTIF_ID, notif)
         }
         startPythonServer()
+        startMyTubeNodeServer()
     }
 
     private fun initMediaSession() {
@@ -180,6 +181,48 @@ class ReTubeService : Service() {
     private fun refreshNotification() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIF_ID, buildNotification())
+    }
+
+    private fun copyAssetDir(assetPath: String, destDir: java.io.File) {
+        val list = assets.list(assetPath) ?: return
+        if (list.isEmpty()) {
+            destDir.parentFile?.mkdirs()
+            assets.open(assetPath).use { inp ->
+                java.io.FileOutputStream(destDir).use { out -> inp.copyTo(out) }
+            }
+        } else {
+            destDir.mkdirs()
+            for (name in list) {
+                copyAssetDir("$assetPath/$name", java.io.File(destDir, name))
+            }
+        }
+    }
+
+    private fun startMyTubeNodeServer() {
+        Thread {
+            try {
+                val mytubeDir = java.io.File(filesDir, "mytube")
+                val verMarker = java.io.File(mytubeDir, ".apk_ver")
+                val curVer = try { packageManager.getPackageInfo(packageName, 0).longVersionCode.toString() } catch (_: Exception) { "1" }
+                if (!verMarker.exists() || verMarker.readText().trim() != curVer) {
+                    mytubeDir.deleteRecursively()
+                    copyAssetDir("mytube", mytubeDir)
+                    verMarker.writeText(curVer)
+                }
+                val entry = java.io.File(mytubeDir, "server.mjs")
+                if (!entry.exists()) return@Thread
+                val cookiesFile = java.io.File(filesDir, "cookies.txt").absolutePath
+                val dlDir = java.io.File(filesDir, "downloads").apply { mkdirs() }.absolutePath
+                NodeBridge.startNode(
+                    mytubeDir.absolutePath,
+                    cookiesFile,
+                    dlDir,
+                    arrayOf("node", "--dns-result-order=ipv4first", entry.absolutePath)
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }.start()
     }
 
     private fun startPythonServer() {

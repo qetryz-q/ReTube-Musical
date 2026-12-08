@@ -102,7 +102,7 @@ def serve_assets(subpath):
 def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.0.3"
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -2226,8 +2226,10 @@ def start_mytube_server():
         if sys.platform == "win32":
             popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         popen_kw.update({"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True, "encoding": "utf-8", "errors": "replace"})
+        bundled_node = os.path.join(APP_DIR, "node.exe" if sys.platform == "win32" else "node")
+        node_bin = bundled_node if os.path.exists(bundled_node) else "node"
         _MYTUBE_PROC = subprocess.Popen(
-            ["node", "--dns-result-order=ipv4first", "--no-network-family-autoselection", "server.mjs"],
+            [node_bin, "--dns-result-order=ipv4first", "--no-network-family-autoselection", "server.mjs"],
             **popen_kw
         )
         def _pipe_mytube_logs(proc):

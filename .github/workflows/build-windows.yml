@@ -22,23 +22,33 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install dependencies
+      - name: Setup Node.js 20 (for bundled mytube)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python & mytube dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install -U yt-dlp
+          cd mytube
+          npm ci --omit=dev
 
-      - name: Build Portable One-File EXE
+      - name: Build Portable One-File EXE (with bundled mytube & node.exe)
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v3.0.1" }
+          $tag = if ("${{ github.ref }}".StartsWith("refs/tags/")) { "${{ github.ref_name }}" } else { "v3.0.3" }
           $exeName = "ReTubeMusical-Portable-$tag"
           echo "EXE_NAME=$exeName" >> $env:GITHUB_ENV
+          $nodeExe = (Get-Command node).Source
           python -m PyInstaller --noconfirm --clean --windowed --onefile `
             --name "$exeName" `
             --icon "assets\app.ico" `
+            --add-binary "${nodeExe};." `
             --add-data "index.html;." `
             --add-data "assets;assets" `
+            --add-data "mytube;mytube" `
             --collect-data ytmusicapi `
             desktop_app.py
 
@@ -61,6 +71,6 @@ jobs:
             gh release upload "$env:TAG" "$exePath" --clobber
           } else {
             gh release create "$env:TAG" "$exePath" `
-              --title "ReTube Musical $env:TAG" `
+              --title "ReTube Musical $env:TAG — Full MyTube Video in APK & EXE" `
               --notes-file RELEASE_NOTES.md
           }
