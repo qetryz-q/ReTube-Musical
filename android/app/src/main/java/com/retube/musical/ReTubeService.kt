@@ -213,14 +213,24 @@ class ReTubeService : Service() {
                 if (!entry.exists()) return@Thread
                 val cookiesFile = java.io.File(filesDir, "cookies.txt").absolutePath
                 val dlDir = java.io.File(filesDir, "downloads").apply { mkdirs() }.absolutePath
+                if (!NodeBridge.loadedOk) {
+                    java.io.File(filesDir, "retube_debug.log").appendText(
+                        "\n[ANDROID] NodeBridge load failed: ${NodeBridge.loadError}\n"
+                    )
+                    return@Thread
+                }
                 NodeBridge.startNode(
                     mytubeDir.absolutePath,
                     cookiesFile,
                     dlDir,
                     arrayOf("node", "--dns-result-order=ipv4first", entry.absolutePath)
                 )
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (t: Throwable) {
+                try {
+                    java.io.File(filesDir, "retube_debug.log").appendText(
+                        "\n[ANDROID] MyTube Node error: ${t.javaClass.simpleName}: ${t.message}\n"
+                    )
+                } catch (_: Throwable) {}
             }
         }.start()
     }
@@ -234,8 +244,8 @@ class ReTubeService : Service() {
                 val py = Python.getInstance()
                 val mod = py.getModule("android_entry")
                 mod.callAttr("start_server", filesDir.absolutePath)
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (t: Throwable) {
+                t.printStackTrace()
             }
         }.start()
     }

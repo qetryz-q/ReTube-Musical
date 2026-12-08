@@ -1,9 +1,21 @@
 package com.retube.musical
 
 object NodeBridge {
+    @Volatile
+    var loadedOk = false
+    @Volatile
+    var loadError: String? = null
+
     init {
-        System.loadLibrary("node")
-        System.loadLibrary("nodebridge")
+        try {
+            System.loadLibrary("c++_shared")
+            System.loadLibrary("node")
+            System.loadLibrary("nodebridge")
+            loadedOk = true
+        } catch (t: Throwable) {
+            loadedOk = false
+            loadError = "${t.javaClass.simpleName}: ${t.message}"
+        }
     }
 
     external fun startNode(

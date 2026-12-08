@@ -181,6 +181,15 @@ class MainActivity : AppCompatActivity() {
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
             addJavascriptInterface(AndroidBridge(), "AndroidBridge")
+            setDownloadListener { url, _, _, _, _ ->
+                if (url.contains("/api/debug/log")) {
+                    AndroidBridge().exportLogs("")
+                } else {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    } catch (_: Exception) {}
+                }
+            }
 
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
