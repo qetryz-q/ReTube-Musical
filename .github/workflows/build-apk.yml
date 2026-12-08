@@ -49,6 +49,7 @@ jobs:
             cp -rf assets/* android/app/src/main/python/assets/ || true
           fi
           (cd mytube && npm ci --omit=dev)
+          python3 android/patch_ytjs_emoji.py
           rm -rf android/app/src/main/assets/mytube android/app/src/main/assets/mytube.zip
           (cd mytube && zip -q -r ../android/app/src/main/assets/mytube.zip server.mjs package.json public node_modules)
           if [ -f assets/app-source.png ]; then
