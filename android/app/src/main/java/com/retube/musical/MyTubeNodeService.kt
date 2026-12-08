@@ -73,7 +73,15 @@ class MyTubeNodeService : Service() {
                 val cookiesFile = File(filesDir, "cookies.txt").absolutePath
                 val dlDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
                 logFile.appendText("Launching node server.mjs (stack=8MB)...\n")
-                val bootJs = "process.on('uncaughtException', e => console.error('UNCAUGHT:', e && e.stack || e));" +
+                val bootJs = "if (typeof globalThis.Intl === 'undefined') {" +
+                    "  globalThis.Intl = {" +
+                    "    DateTimeFormat: function(l, o){ return { resolvedOptions: () => ({ locale: l || 'en-US', timeZone: (o && o.timeZone) || 'UTC' }), format: d => new Date(d || Date.now()).toISOString() }; }," +
+                    "    NumberFormat: function(l){ return { resolvedOptions: () => ({ locale: l || 'en-US' }), format: n => String(n) }; }," +
+                    "    Collator: function(){ return { compare: (a, b) => (String(a) < String(b) ? -1 : (String(a) > String(b) ? 1 : 0)) }; }," +
+                    "    PluralRules: function(){ return { select: n => (n === 1 ? 'one' : 'other') }; }" +
+                    "  };" +
+                    "}" +
+                    "process.on('uncaughtException', e => console.error('UNCAUGHT:', e && e.stack || e));" +
                     "process.on('unhandledRejection', e => console.error('UNHANDLED:', e && e.stack || e));" +
                     "import('./server.mjs').catch(e => console.error('IMPORT_ERR:', e && e.stack || e));"
                 val code = NodeBridge.startNode(
