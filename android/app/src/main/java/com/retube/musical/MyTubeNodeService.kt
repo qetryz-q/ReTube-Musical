@@ -47,10 +47,10 @@ class MyTubeNodeService : Service() {
     }
 
     private fun startNodeThread() {
-        Thread {
+        val runner = Runnable {
             val logFile = File(filesDir, "mytube_node.log")
             try {
-                logFile.writeText("=== MyTubeNodeService start ===\n")
+                logFile.writeText("=== MyTubeNodeService start (8MB stack) ===\n")
                 val mytubeDir = File(filesDir, "mytube")
                 val verMarker = File(mytubeDir, ".apk_ver")
                 val curVer = try { packageManager.getPackageInfo(packageName, 0).longVersionCode.toString() } catch (_: Exception) { "1" }
@@ -64,27 +64,31 @@ class MyTubeNodeService : Service() {
                 val entry = File(mytubeDir, "server.mjs")
                 if (!entry.exists()) {
                     logFile.appendText("ERROR: server.mjs not found\n")
-                    return@Thread
+                    return@Runnable
                 }
                 if (!NodeBridge.loadedOk) {
                     logFile.appendText("ERROR: NodeBridge load failed: ${NodeBridge.loadError}\n")
-                    return@Thread
+                    return@Runnable
                 }
                 val cookiesFile = File(filesDir, "cookies.txt").absolutePath
                 val dlDir = File(filesDir, "downloads").apply { mkdirs() }.absolutePath
-                logFile.appendText("Launching node server.mjs...\n")
+                logFile.appendText("Launching node server.mjs (stack=8MB)...\n")
+                val bootJs = "process.on('uncaughtException', e => console.error('UNCAUGHT:', e && e.stack || e));" +
+                    "process.on('unhandledRejection', e => console.error('UNHANDLED:', e && e.stack || e));" +
+                    "import('./server.mjs').catch(e => console.error('IMPORT_ERR:', e && e.stack || e));"
                 val code = NodeBridge.startNode(
                     mytubeDir.absolutePath,
                     cookiesFile,
                     dlDir,
                     logFile.absolutePath,
-                    arrayOf("node", entry.absolutePath)
+                    arrayOf("node", "--stack-size=4096", "-e", bootJs)
                 )
                 logFile.appendText("Node exited with code=$code\n")
             } catch (t: Throwable) {
                 try { logFile.appendText("EXCEPTION: ${t.javaClass.simpleName}: ${t.message}\n") } catch (_: Throwable) {}
             }
-        }.start()
+        }
+        Thread(null, runner, "mytube-node", 8L * 1024L * 1024L).start()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
