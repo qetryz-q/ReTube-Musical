@@ -91,6 +91,41 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun exportLogs(frontendLogs: String) {
+            Thread {
+                var serverLog = ""
+                try {
+                    val conn = URL("http://127.0.0.1:5000/api/debug/log").openConnection() as HttpURLConnection
+                    conn.connectTimeout = 3000
+                    conn.readTimeout = 3000
+                    if (conn.responseCode in 200..299) {
+                        serverLog = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
+                    conn.disconnect()
+                } catch (e: Exception) {
+                    serverLog = "Failed to fetch server log: ${e.message}"
+                }
+                val combined = buildString {
+                    append(serverLog)
+                    if (frontendLogs.isNotBlank()) {
+                        append("\n\n=== FRONTEND LOGS ===\n")
+                        append(frontendLogs)
+                    }
+                }
+                runOnUiThread {
+                    try {
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "ReTube Musical Debug Log")
+                            putExtra(Intent.EXTRA_TEXT, combined.takeLast(60000))
+                        }
+                        startActivity(Intent.createChooser(sendIntent, "Отправить / сохранить лог ReTube"))
+                    } catch (_: Exception) {}
+                }
+            }.start()
+        }
+
+        @JavascriptInterface
         fun updateMediaState(
             title: String,
             artist: String,
@@ -162,7 +197,8 @@ class MainActivity : AppCompatActivity() {
                           window.pywebview = window.pywebview || {
                             api: {
                               open_google_login: function(){ AndroidBridge.openGoogleLogin(); return Promise.resolve({ok:true}); },
-                              open_external_url: function(u){ AndroidBridge.openExternalUrl(String(u||'')); return Promise.resolve({ok:true}); }
+                              open_external_url: function(u){ AndroidBridge.openExternalUrl(String(u||'')); return Promise.resolve({ok:true}); },
+                              export_logs: function(lines){ AndroidBridge.exportLogs(Array.isArray(lines)?lines.join('\\n'):String(lines||'')); return Promise.resolve({ok:true}); }
                             }
                           };
                           if (!window.__rtMediaHooked) {

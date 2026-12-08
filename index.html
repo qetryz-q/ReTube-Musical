@@ -5785,30 +5785,13 @@
     const friendId = payload && payload.from_uid;
     if (!friendId || friendId === myCloudData.uid || !friendId.startsWith('rtm_')) return;
 
-    if (payload.action === 'ack') {
-      const response = await fetch('/api/friends/ack', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: friendId})
-      });
-      if (!response.ok) return;
-    } else {
-      const already = (myCloudData.friends || []).some(f => f.id === friendId);
-      const response = already
-        ? await fetch('/api/friends/ack', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: friendId})
-          })
-        : await fetch('/api/friends/add', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({code: 'RTM:' + friendId, pending: false})
-          });
-      if (!response.ok) return;
-      sendFriendHandshake(friendId, 'ack');
-    }
-
-    // Clear a retained inbox item only after it has been saved locally.
+    // Не принимаем заявки автоматически — подтягиваем актуальный статус (входящая заявка / принято) из облака
     try { liveClient.publish(topic, '', {qos: 1, retain: true}); } catch (e) {}
-    await loadMyCloudMeta();
+    try {
+      const friends = await (await fetch('/api/friends/refresh')).json();
+      if (Array.isArray(friends)) myCloudData.friends = friends;
+    } catch (e) {}
     subscribeAllFriends();
-    await pushCloudVault(true);
     if (currentTab === 'friends') renderFriendsList(myCloudData.friends || []);
   }
 
@@ -6409,7 +6392,12 @@
     return list.map(st => {
       const selClass = (canEdit && st.id === selectedStickerId) ? ' selected' : '';
       const ev = canEdit ? `onpointerdown="startDragSticker(event, '${st.id}')"` : '';
-      return `<img class="sticker-item${selClass}" draggable="false" data-stk-id="${st.id}" src="${escapeHtml(st.src)}" onerror="this.style.display='none'" ${ev} style="left:${st.x}%; top:${st.y}%; width:${st.size || 54}px; z-index:${st.z || 1}; transform: translate(-50%, -50%) rotate(${st.rot || 0}deg);" alt="">`;
+      const rawSrc = String(st.src || '');
+      const proxiedStk = rawSrc.startsWith('http') ? ('/api/img_proxy?url=' + encodeURIComponent(rawSrc)) : '';
+      const onErr = proxiedStk
+        ? `if(!this.dataset.fb){this.dataset.fb='1';this.src='${proxiedStk}';}else{this.style.display='none';}`
+        : `this.style.display='none'`;
+      return `<img class="sticker-item${selClass}" referrerpolicy="no-referrer" draggable="false" data-stk-id="${st.id}" src="${escapeHtml(rawSrc)}" onerror="${onErr}" ${ev} style="left:${st.x}%; top:${st.y}%; width:${st.size || 54}px; z-index:${st.z || 1}; transform: translate(-50%, -50%) rotate(${st.rot || 0}deg);" alt="">`;
     }).join('');
   }
 
@@ -6581,21 +6569,43 @@
     const res = await (await fetch('/api/friends/add', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code}) })).json();
     if (res.ok) {
       inp.value = '';
-      await loadMyCloudMeta();
-      if (liveClient && liveConnected && res.id) {
+      if (Array.isArray(res.friends)) myCloudData.friends = res.friends;
+      if (liveClient && liveConnected && res.id && myCloudData.uid && res.id !== myCloudData.uid) {
         liveClient.subscribe('retube2007/live/' + res.id);
         liveClient.subscribe('retube2007/vault/' + res.id);
-        if (myCloudData.uid && res.id !== myCloudData.uid) {
-          liveClient.publish('retube2007/inbox/' + res.id + '/' + myCloudData.uid, JSON.stringify({ app: 'ReTubeHandshake2007', from_uid: myCloudData.uid }), { qos: 0, retain: true });
-        }
+        sendFriendHandshake(res.id, res.status === 'accepted' ? 'ack' : 'request');
       }
-      await pushCloudVault(true);
-      loadFriendsPage();
-    } else alert('Error: ' + res.error);
+      await loadFriendsPage();
+      if (res.status === 'pending') alert('Заявка в друзья отправлена! Как только пользователь примет её, вы появитесь друг у друга в друзьях.');
+      else if (res.status === 'accepted') alert('Вы теперь друзья!');
+      else if (res.status === 'already_friends') alert('Этот пользователь уже у вас в друзьях.');
+    } else alert('Ошибка: ' + (res.error || 'Не удалось отправить заявку'));
+  }
+
+  async function acceptFriendRequest(id) {
+    const res = await (await fetch('/api/friends/ack', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id}) })).json();
+    if (res && res.ok) {
+      if (Array.isArray(res.friends)) myCloudData.friends = res.friends;
+      if (liveClient && liveConnected && id) {
+        liveClient.subscribe('retube2007/live/' + id);
+        liveClient.subscribe('retube2007/vault/' + id);
+        sendFriendHandshake(id, 'ack');
+      }
+      await loadFriendsPage();
+    } else {
+      alert('Не удалось принять заявку');
+    }
+  }
+
+  async function declineFriendRequest(id, isOutgoing = false) {
+    const msg = isOutgoing ? 'Отменить исходящую заявку в друзья?' : 'Отклонить заявку в друзья?';
+    if (!confirm(msg)) return;
+    await fetch('/api/friends/remove', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id}) });
+    await loadFriendsPage();
   }
 
   async function removeFriendById(id) {
-    if (!confirm('Remove this friend from roster?')) return;
+    if (!confirm('Удалить этого пользователя из друзей?')) return;
     await fetch('/api/friends/remove', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id}) });
     await loadMyCloudMeta();
     await pushCloudVault(true);
@@ -6607,31 +6617,92 @@
     playTrack(0, true);
   }
 
+  function _friendAvatarTag(rawUrl, sizePx) {
+    const fallbackSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%234B79B8'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23FFF' font-family='Arial' font-size='24' font-weight='bold'%3E%E2%98%BA%3C/text%3E%3C/svg%3E";
+    const u = (rawUrl || '').trim();
+    if (!u) return `<img style="width:${sizePx}px; height:${sizePx}px; object-fit:cover;" src="${fallbackSvg}" alt="">`;
+    const proxied = u.startsWith('http') ? ('/api/img_proxy?url=' + encodeURIComponent(u)) : '';
+    const onErr = proxied
+      ? `if(!this.dataset.fb){this.dataset.fb='1';this.src='${proxied}';}else{this.src=&quot;${fallbackSvg}&quot;;}`
+      : `this.src=&quot;${fallbackSvg}&quot;`;
+    return `<img referrerpolicy="no-referrer" style="width:${sizePx}px; height:${sizePx}px; object-fit:cover;" src="${escapeHtml(u)}" onerror="${onErr}" alt="">`;
+  }
+
   function renderFriendsList(friends) {
     const area = document.getElementById('contentArea');
     const streamBadge = liveConnected
-      ? '<span style="color:#145214; background:#99FF99; border:1px solid #145214; padding:1px 5px; font-size:9px; font-weight:bold;">&#9679; LIVE STREAM ON</span>'
+      ? '<span style="color:#145214; background:#99FF99; border:1px solid #145214; padding:1px 5px; font-size:9px; font-weight:bold;">&#9679; LIVE ON</span>'
       : '<span style="color:#664400; background:#FFE066; border:1px solid #997A00; padding:1px 5px; font-size:9px; font-weight:bold;">CONNECTING...</span>';
+
+    const list = Array.isArray(friends) ? friends : [];
+    const incoming = list.filter(f => f && f.pending_incoming);
+    const outgoing = list.filter(f => f && (f.pending_outgoing || (f.pending && !f.pending_incoming)));
+    const accepted = list.filter(f => f && !f.pending && !f.pending_incoming && !f.pending_outgoing);
 
     let html = `
       <div style="background:var(--bg-alt); border:1px solid var(--border-main); padding:8px; margin-bottom:10px;">
-        <div style="display:flex; justify-content:space-between; align-items:center;"><b>Accept Friend Handshake:</b>${streamBadge}</div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+          <b>Добавить в друзья (заявка):</b>
+          <div style="display:flex; align-items:center; gap:5px;">
+            ${streamBadge}
+            <button class="btn-classic" style="padding:2px 7px; font-size:10px;" onclick="loadFriendsPage()">&#8635; Обновить</button>
+          </div>
+        </div>
         <div style="display:flex; gap:6px; margin-top:6px;">
-          <input type="text" id="friendCodeInput" class="retro-input" style="flex:1;" placeholder="Enter friend #Tag (e.g. #Qetryz) or RTM code...">
-          <button class="btn-green" onclick="acceptFriendHandshake()">+ Handshake</button>
+          <input type="text" id="friendCodeInput" class="retro-input" style="flex:1;" placeholder="Введи #Tag друга (напр. #Qetryz) или код RTM:...">
+          <button class="btn-green" onclick="acceptFriendHandshake()">+ Отправить заявку</button>
         </div>
       </div>
     `;
-    if (!friends.length) {
-      html += '<div style="padding:10px; text-align:center; color:var(--text-sub);">No friends added yet. Copy your permanent code from the <b>Account</b> tab!</div>';
+
+    if (incoming.length) {
+      html += `<div class="shelf-header" style="margin-bottom:6px;">&#128232; Входящие заявки в друзья (${incoming.length})</div>`;
+      html += incoming.map(f => {
+        const p = f.cached || {};
+        return `
+          <div class="box-blue" style="display:flex; align-items:center; gap:10px; padding:8px; margin-bottom:8px;">
+            <div class="av-wrap frame-${p.frame || 'aero'}" style="flex-shrink:0;">${_friendAvatarTag(p.avatar, 44)}</div>
+            <div style="flex:1; min-width:0;">
+              <b style="font-size:12.5px;">${escapeHtml(p.name || 'Пользователь')}</b>
+              <div style="font-size:10.5px; opacity:0.85;">${escapeHtml(p.handle || f.code || '')} хочет добавить тебя в друзья</div>
+            </div>
+            <div style="display:flex; gap:5px; flex-shrink:0;">
+              <button class="btn-green" style="padding:4px 9px;" onclick="acceptFriendRequest('${f.id}')">&#10003; Принять</button>
+              <button class="btn-classic" style="color:#CC0000; padding:4px 8px;" onclick="declineFriendRequest('${f.id}', false)">&#10005; Отклонить</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    if (outgoing.length) {
+      html += `<div class="shelf-header" style="margin-bottom:6px;">&#9203; Исходящие заявки (${outgoing.length})</div>`;
+      html += outgoing.map(f => {
+        const p = f.cached || {};
+        return `
+          <div class="box-white" style="display:flex; align-items:center; gap:10px; padding:7px 8px; margin-bottom:8px; opacity:0.9;">
+            <div class="av-wrap frame-${p.frame || 'aero'}" style="flex-shrink:0;">${_friendAvatarTag(p.avatar, 38)}</div>
+            <div style="flex:1; min-width:0;">
+              <b style="font-size:12px;">${escapeHtml(p.name || 'Пользователь')}</b> <span style="font-size:10px; opacity:0.8;">(${escapeHtml(p.handle || f.code || '')})</span>
+              <div style="font-size:10px; opacity:0.8;">Ожидает подтверждения...</div>
+            </div>
+            <button class="btn-classic" style="padding:3px 8px; font-size:10.5px;" onclick="declineFriendRequest('${f.id}', true)">Отменить</button>
+          </div>
+        `;
+      }).join('');
+    }
+
+    if (!accepted.length) {
+      html += '<div style="padding:12px; text-align:center; color:var(--text-sub);">Пока нет подтверждённых друзей. Отправь заявку по #Tag или коду из вкладки <b>Account</b>!</div>';
       area.innerHTML = html;
       return;
     }
-    html += friends.map(f => {
+
+    html += `<div class="shelf-header" style="margin-bottom:6px;">&#128101; Мои друзья (${accepted.length})</div>`;
+    html += accepted.map(f => {
       const p = f.cached || {};
       const frClass = 'frame-' + (p.frame || 'aero');
       const bnClass = 'card-banner-' + (p.banner || 'aero');
-      const av = p.avatar || "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%234B79B8'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='%23FFF' font-family='Arial' font-size='24' font-weight='bold'%3E%E2%98%BA%3C/text%3E%3C/svg%3E";
       const np = p.now_playing;
       const npHtml = np && np.videoId
         ? (np.is_video
@@ -6648,7 +6719,7 @@
           <div class="banner-stickers-layer">${renderBannerStickersHtml(p.stickers || [], false)}</div>
           <div class="banner-foreground">
           <div style="display:flex; gap:12px; align-items:center;">
-            <div class="av-wrap ${frClass}"><img style="width:64px; height:64px; object-fit:cover;" src="${av}" alt=""></div>
+            <div class="av-wrap ${frClass}">${_friendAvatarTag(p.avatar, 64)}</div>
             <div style="flex:1; min-width:0;">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <b style="font-size:13px;">${escapeHtml(p.name || 'Friend')} <span style="font-weight:normal; font-size:10px;">(${escapeHtml(p.handle || '')})</span></b>
@@ -6658,7 +6729,6 @@
               <div>
                 ${formatMoodBadgeHtml(p.mood)}
                 <span class="badge-pill">Plays: ${p.plays_count || 0}</span>
-                
               </div>
             </div>
           </div>

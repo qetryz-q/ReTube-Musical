@@ -47,7 +47,7 @@ def serve_assets(subpath):
 def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.0.1"
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -792,7 +792,7 @@ def add_friend():
             if cloud_friends is not None:
                 lib["friends"] = cloud_friends
                 save_local_lib(lib)
-            return jsonify({"ok": True, "id": cloud_result.get("id"), "cloud": True})
+            return jsonify({"ok": True, "id": cloud_result.get("id"), "status": cloud_result.get("status", "pending"), "friends": cloud_friends or [], "cloud": True})
         return jsonify({"error": (cloud_result or {}).get("error") or "User not found by #Tag"}), (cloud_result or {}).get("_status") or 404
     uid = raw_code.replace("RTM:", "").strip()
     lib = load_local_lib()
@@ -810,7 +810,7 @@ def add_friend():
             if cloud_friends is not None:
                 lib["friends"] = cloud_friends
                 save_local_lib(lib)
-                return jsonify({"ok": True, "id": uid, "cloud": True})
+                return jsonify({"ok": True, "id": uid, "status": cloud_result.get("status", "pending"), "friends": cloud_friends or [], "cloud": True})
 
     # Фолбэк: локальное добавление (если облако недоступно)
     friends = [f for f in lib.get("friends", []) if f.get("id") != uid]
@@ -2067,7 +2067,10 @@ if auto_bypass.get_proxy_url():
 @app.route("/api/img_proxy")
 def api_img_proxy():
     raw = (request.args.get("url") or "").strip()
-    if not raw or not _IMG_PROXY_HOST_RE.match(raw):
+    if not raw or not (raw.startswith("http://") or raw.startswith("https://")):
+        return Response(status=403)
+    _host = (_urlparse.urlsplit(raw).hostname or "").lower()
+    if not _host or _host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or _host.startswith(("127.", "10.", "192.168.", "169.254.")):
         return Response(status=403)
     now = time.time()
     with IMG_RAM_LOCK:
