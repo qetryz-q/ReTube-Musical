@@ -42,15 +42,15 @@ jobs:
       - name: Sync ReTube Python & mytube Node.js files into Android project
         run: |
           mkdir -p android/app/src/main/python/assets
-          mkdir -p android/app/src/main/assets/mytube
+          mkdir -p android/app/src/main/assets
           mkdir -p android/app/src/main/res/mipmap-xxxhdpi
           cp -f server.py cloud_sync.py auto_bypass.py debug_logger.py index.html android/app/src/main/python/
           if [ -d assets ]; then
             cp -rf assets/* android/app/src/main/python/assets/ || true
           fi
           (cd mytube && npm ci --omit=dev)
-          cp -f mytube/server.mjs mytube/package.json android/app/src/main/assets/mytube/
-          cp -rf mytube/public mytube/node_modules android/app/src/main/assets/mytube/
+          rm -rf android/app/src/main/assets/mytube android/app/src/main/assets/mytube.zip
+          (cd mytube && zip -q -r ../android/app/src/main/assets/mytube.zip server.mjs package.json public node_modules)
           if [ -f assets/app-source.png ]; then
             cp -f assets/app-source.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
           fi

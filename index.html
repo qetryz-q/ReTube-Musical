@@ -8283,18 +8283,21 @@
       const fr = document.getElementById('mytubeFrame');
       if (fr && !frameLoaded) {
         frameLoaded = true;
+        fr.srcdoc = '<body style="margin:0;background:#111;color:#ddd;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;"><div><div style="font-size:15px;font-weight:bold;">Загрузка ReTube Video (MyTube)...</div><div style="font-size:11px;opacity:0.7;margin-top:6px;">Первый запуск может занять пару секунд</div></div></body>';
         (function waitMyTube(tries) {
           fetch('/api/mytube/status').then(r => r.json()).then(st => {
             if (st && st.running) {
+              fr.removeAttribute('srcdoc');
               fr.src = MYTUBE_URL;
-            } else if (tries < 20) {
+            } else if (tries < 90) {
               setTimeout(() => waitMyTube(tries + 1), 400);
             } else {
-              fr.src = '/video';
+              fr.removeAttribute('srcdoc');
+              fr.src = MYTUBE_URL;
             }
           }).catch(() => {
-            if (tries < 20) setTimeout(() => waitMyTube(tries + 1), 400);
-            else fr.src = '/video';
+            if (tries < 90) setTimeout(() => waitMyTube(tries + 1), 400);
+            else { fr.removeAttribute('srcdoc'); fr.src = MYTUBE_URL; }
           });
         })(0);
       } else {

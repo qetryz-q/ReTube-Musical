@@ -3,8 +3,10 @@ package com.retube.musical
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.zip.ZipInputStream
 
 class MyTubeNodeService : Service() {
 
@@ -19,17 +21,27 @@ class MyTubeNodeService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun copyAssetDir(assetPath: String, destDir: File) {
-        val list = assets.list(assetPath) ?: return
-        if (list.isEmpty()) {
-            destDir.parentFile?.mkdirs()
-            assets.open(assetPath).use { inp ->
-                FileOutputStream(destDir).use { out -> inp.copyTo(out) }
-            }
-        } else {
-            destDir.mkdirs()
-            for (name in list) {
-                copyAssetDir("$assetPath/$name", File(destDir, name))
+    private fun unzipAsset(assetName: String, destDir: File) {
+        destDir.mkdirs()
+        val buf = ByteArray(16384)
+        ZipInputStream(BufferedInputStream(assets.open(assetName))).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val outFile = File(destDir, entry.name)
+                if (entry.isDirectory) {
+                    outFile.mkdirs()
+                } else {
+                    outFile.parentFile?.mkdirs()
+                    FileOutputStream(outFile).use { fos ->
+                        var n = zis.read(buf)
+                        while (n > 0) {
+                            fos.write(buf, 0, n)
+                            n = zis.read(buf)
+                        }
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
             }
         }
     }
@@ -43,13 +55,15 @@ class MyTubeNodeService : Service() {
                 val verMarker = File(mytubeDir, ".apk_ver")
                 val curVer = try { packageManager.getPackageInfo(packageName, 0).longVersionCode.toString() } catch (_: Exception) { "1" }
                 if (!verMarker.exists() || verMarker.readText().trim() != curVer) {
+                    val t0 = System.currentTimeMillis()
                     mytubeDir.deleteRecursively()
-                    copyAssetDir("mytube", mytubeDir)
+                    unzipAsset("mytube.zip", mytubeDir)
                     verMarker.writeText(curVer)
+                    logFile.appendText("Unzipped mytube.zip in ${System.currentTimeMillis() - t0}ms\n")
                 }
                 val entry = File(mytubeDir, "server.mjs")
                 if (!entry.exists()) {
-                    logFile.appendText("ERROR: server.mjs not found in ${mytubeDir.absolutePath}\n")
+                    logFile.appendText("ERROR: server.mjs not found\n")
                     return@Thread
                 }
                 if (!NodeBridge.loadedOk) {
