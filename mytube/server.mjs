@@ -518,6 +518,23 @@ async function initYouTube() {
     }
   }
 
+  if (!ytVr) {
+    const vrType = ClientType.ANDROID_VR || ClientType.IOS || ClientType.ANDROID;
+    if (vrType) {
+      Innertube.create({
+        fetch: retubeSmartFetch,
+        client_type: vrType,
+        cache: new UniversalCache(true, './.cache_vr'),
+        generate_session_locally: true
+      }).then((inst) => {
+        ytVr = inst;
+        console.log('[MYTUBE] ytVr ready (' + vrType + ')');
+      }).catch((e) => {
+        console.log('[MYTUBE] ytVr init err:', e?.message || e);
+      });
+    }
+  }
+
   if (!ytAuth) {
     ytAuth = await Innertube.create({
       fetch: retubeSmartFetch,
@@ -1335,15 +1352,20 @@ async function getStreamsViaYtDlp(id, isBg = false) {
     let data = null;
     try {
       const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), 16000);
+      const t = setTimeout(() => ac.abort(), 28000);
       const qBg = isBg ? '?bg=1' : '';
-      const r = await fetch(`http://127.0.0.1:5000/api/ytdlp_info/${encodeURIComponent(id)}${qBg}`, { signal: ac.signal });
+      const r = await nativeFetch(`http://127.0.0.1:5000/api/ytdlp_info/${encodeURIComponent(id)}${qBg}`, { signal: ac.signal });
       clearTimeout(t);
       if (r.ok) {
         const parsed = await r.json();
         if (parsed && Array.isArray(parsed.formats) && parsed.formats.length) data = parsed;
+        else console.log(`[PERF] ytdlp_http ${id} 200 but 0 formats`);
+      } else {
+        console.log(`[PERF] ytdlp_http ${id} HTTP ${r.status}`);
       }
-    } catch {}
+    } catch (e) {
+      console.log(`[PERF] ytdlp_http ${id} err=${e?.message || e}`);
+    }
 
     if (!data && !isBg) {
       const videoUrl = `https://www.youtube.com/watch?v=${id}`;
@@ -1987,7 +2009,7 @@ app.get('/api/video/:id/meta', async (req, res) => {
 
 
 const ytiStreamCache = new Map();
-const fastClientFails = { web_pub: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 }, web_auth: { n: 0, until: 0 } };
+const fastClientFails = { android_vr: { n: 0, until: 0 },  web_pub: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 }, web_auth: { n: 0, until: 0 } };
 const DESKTOP_CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function canUseFastClient(tag) {
@@ -2208,7 +2230,10 @@ async function getStreamsFast(id, prefQuality = 720, isPreload = false) {
   if (hit && Date.now() - hit.ts < 5 * 60 * 1000) return hit.val;
 
   let val = null;
-  if (ytPublic) {
+  if (ytVr) {
+    val = await resolveInnertubeClientStreams(id, ytVr, 'android_vr', prefQuality, isPreload);
+  }
+  if (!val && ytPublic) {
     val = await resolveInnertubeClientStreams(id, ytPublic, 'web_pub', prefQuality, isPreload);
   }
   if (!val && ytFast) {

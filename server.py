@@ -2338,7 +2338,7 @@ def api_ytdlp_info(video_id):
     url = f"https://www.youtube.com/watch?v={vid}"
     t0 = time.time()
 
-    modes = ["default_nocookies", "android_vr"]
+    modes = ["android_vr", "default_nocookies"]
     if os.path.exists(COOKIES_FILE):
         modes.extend(["cookies", "cookies_tv"])
 
@@ -2441,7 +2441,7 @@ def api_py_video_watch(video_id):
         return jsonify(cached["public"])
 
     url = f"https://www.youtube.com/watch?v={vid}"
-    modes = ["default_nocookies", "android_vr"]
+    modes = ["android_vr", "default_nocookies"]
     if os.path.exists(COOKIES_FILE):
         modes.extend(["cookies", "cookies_tv"])
 
