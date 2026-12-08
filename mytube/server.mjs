@@ -481,6 +481,7 @@ app.use('/api', (req, res, next) => {
 let ytAuth;
 let ytPublic;
 let ytFast;
+let ytVr;
 const streamCache = new Map();
 const preloadedChunkCache = new Map();
 const readAheadCache = new Map();
@@ -536,6 +537,43 @@ async function initYouTube() {
   }
 
   if (!ytAuth) {
+    let retubeCookieHdr = '';
+    try {
+      const cf = findRetubeCookiesFile();
+      if (cf) {
+        const pairs = new Map();
+        for (const rawLine of fs.readFileSync(cf, 'utf8').split(/\r?\n/)) {
+          const ln = rawLine.trim();
+          if (!ln || ln.startsWith('#')) continue;
+          const parts = ln.split('\t');
+          if (parts.length >= 7) {
+            const dom = (parts[0] || '').toLowerCase();
+            if (dom.includes('youtube.com') || dom.includes('google.com')) {
+              pairs.set(parts[5], parts[6]);
+            }
+          }
+        }
+        const joined = [...pairs.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+        if (joined.includes('SAPISID=') || joined.includes('__Secure-3PAPISID=')) {
+          retubeCookieHdr = joined;
+        }
+      }
+    } catch {}
+
+    if (retubeCookieHdr) {
+      ytAuth = await Innertube.create({
+        fetch: retubeSmartFetch,
+        cookie: retubeCookieHdr,
+        cache: new UniversalCache(true, './.cache_cookie'),
+        generate_session_locally: true
+      });
+      authPendingInfo = null;
+      ytAuthReady = true;
+      console.log('[MYTUBE] Google auth OK (auto from ReTube cookies)');
+      syncAccountSets(true).catch(() => {});
+      return;
+    }
+
     ytAuth = await Innertube.create({
       fetch: retubeSmartFetch,
       client_type: ClientType.TV,
