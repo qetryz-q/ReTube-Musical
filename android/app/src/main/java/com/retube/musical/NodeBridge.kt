@@ -22,6 +22,7 @@ object NodeBridge {
         workDir: String,
         cookiesFile: String,
         downloadDir: String,
+        logFile: String,
         args: Array<String>
     ): Int
 }

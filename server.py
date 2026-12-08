@@ -2170,6 +2170,13 @@ def api_debug_log():
         return Response("Log file not created yet.", mimetype="text/plain")
     with open(p, "r", encoding="utf-8", errors="replace") as f:
         txt = f.read()
+    node_log = os.path.join(USER_DATA_DIR, "mytube_node.log")
+    if os.path.exists(node_log):
+        try:
+            with open(node_log, "r", encoding="utf-8", errors="replace") as nf:
+                txt += "\n\n=== MYTUBE NODE LOG ===\n" + nf.read()[-20000:]
+        except Exception:
+            pass
     headers = {"Cache-Control": "no-store"}
     if request.args.get("download") == "1":
         headers["Content-Disposition"] = 'attachment; filename="retube_debug.log"'

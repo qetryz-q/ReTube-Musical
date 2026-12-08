@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <cstring>
+#include <cstdio>
 #include <unistd.h>
 #include "node.h"
 
@@ -12,11 +14,20 @@ Java_com_retube_musical_NodeBridge_startNode(
         jstring jWorkDir,
         jstring jCookiesFile,
         jstring jDownloadDir,
+        jstring jLogFile,
         jobjectArray jArgs) {
 
     const char *workDir = env->GetStringUTFChars(jWorkDir, nullptr);
     const char *cookiesFile = env->GetStringUTFChars(jCookiesFile, nullptr);
     const char *downloadDir = env->GetStringUTFChars(jDownloadDir, nullptr);
+    const char *logFile = env->GetStringUTFChars(jLogFile, nullptr);
+
+    if (logFile && logFile[0]) {
+        freopen(logFile, "a", stdout);
+        freopen(logFile, "a", stderr);
+        setvbuf(stdout, nullptr, _IONBF, 0);
+        setvbuf(stderr, nullptr, _IONBF, 0);
+    }
 
     setenv("RETUBE_COOKIES_FILE", cookiesFile, 1);
     setenv("RETUBE_DOWNLOAD_DIR", downloadDir, 1);
@@ -26,6 +37,7 @@ Java_com_retube_musical_NodeBridge_startNode(
     env->ReleaseStringUTFChars(jWorkDir, workDir);
     env->ReleaseStringUTFChars(jCookiesFile, cookiesFile);
     env->ReleaseStringUTFChars(jDownloadDir, downloadDir);
+    env->ReleaseStringUTFChars(jLogFile, logFile);
 
     jsize argc = env->GetArrayLength(jArgs);
     std::vector<std::string> argStrings;

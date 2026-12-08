@@ -32,5 +32,11 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <service
+            android:name=".MyTubeNodeService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":mytube" />
     </application>
 </manifest>

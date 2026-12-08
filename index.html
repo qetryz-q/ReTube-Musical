@@ -8287,14 +8287,14 @@
           fetch('/api/mytube/status').then(r => r.json()).then(st => {
             if (st && st.running) {
               fr.src = MYTUBE_URL;
-            } else if (tries < 25) {
+            } else if (tries < 20) {
               setTimeout(() => waitMyTube(tries + 1), 400);
             } else {
-              fr.src = MYTUBE_URL;
+              fr.src = '/video';
             }
           }).catch(() => {
-            if (tries < 25) setTimeout(() => waitMyTube(tries + 1), 400);
-            else fr.src = MYTUBE_URL;
+            if (tries < 20) setTimeout(() => waitMyTube(tries + 1), 400);
+            else fr.src = '/video';
           });
         })(0);
       } else {
