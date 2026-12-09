@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 4
+APP_BUILD = 5
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -423,8 +423,15 @@ def _cloud_login_if_ready():
     except Exception as e:
         logging.warning("Cloud login failed (will retry later): %s", e)
 
-# Запускаем облачный логин в фоне, чтобы не блокировать старт сервера
-threading.Thread(target=_cloud_login_if_ready, daemon=True, name="cloud-init").start()
+def _cloud_login_watchdog():
+    """Автоматически повторяет вход в облако, пока не подключится (если сеть/YouTube моргнули при старте)."""
+    while True:
+        if not cloud_sync.is_ready() and os.path.exists(BROWSER_FILE):
+            _cloud_login_if_ready()
+        time.sleep(20 if not cloud_sync.is_ready() else 120)
+
+# Запускаем облачный логин и авто-переподключение в фоне
+threading.Thread(target=_cloud_login_watchdog, daemon=True, name="cloud-init").start()
 
 # Фоновая синхронизация — пушит изменения в облако каждые 60 сек
 cloud_sync.start_background_sync(load_local_lib)
@@ -926,7 +933,11 @@ def add_friend():
     is_tag = raw_code.startswith("#") or not raw_code.replace("RTM:", "").strip().startswith("rtm_")
     if is_tag:
         if not cloud_sync.is_ready():
-            return jsonify({"error": "Cloud sync is offline — cannot search by #Tag"}), 503
+            if not os.path.exists(BROWSER_FILE):
+                return jsonify({"error": "Sign in to Google in Account tab first to add friends by #Tag"}), 503
+            _cloud_login_if_ready()
+        if not cloud_sync.is_ready():
+            return jsonify({"error": "Cloud sync is offline — check internet/VPN and try again"}), 503
         cloud_result = cloud_sync.add_friend(raw_code)
         if cloud_result and cloud_result.get("ok"):
             lib = load_local_lib()
