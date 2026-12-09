@@ -91,7 +91,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun exportLogs(text: String, filename: String) {
+        fun exportLogs(text: String, filename: String = "retube_debug.log") {
             runOnUiThread {
                 try {
                     val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
