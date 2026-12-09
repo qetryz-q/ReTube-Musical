@@ -460,20 +460,34 @@ app.get('/api/img_proxy', async (req, res) => {
 });
 
 
-app.use('/api', (req, res, next) => {
+app.use('/api', async (req, res, next) => {
   const openPaths = ['/internal/', '/img_proxy', '/offline', '/download', '/perf', '/stream/'];
   if (openPaths.some(p => req.path.startsWith(p))) return next();
+
+  if (!ytPublicReady || !ytPublic) {
+    if (typeof initYouTubeLoop === 'function') initYouTubeLoop();
+    const deadline = Date.now() + 12000;
+    while ((!ytPublicReady || !ytPublic) && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 150));
+    }
+  }
   if (!ytPublicReady || !ytPublic) {
     return res.status(503).json({
       error: ytInitErr ? ('YouTube connecting via bypass (' + ytInitErr + ')...') : 'Connecting to YouTube...'
     });
   }
+
   const authOnly = ['/subscriptions', '/history', '/profile', '/subscribe', '/watchlater'];
   if ((!ytAuthReady || !ytAuth) && authOnly.some(p => req.path === p)) {
-    const msg = authPendingInfo
-      ? ('Sign in required on PC: open ' + authPendingInfo.url + ' and enter code ' + authPendingInfo.code)
-      : 'Connecting Google account...';
-    return res.status(503).json({ error: msg });
+    if (ytAuthInitPromise) {
+      await Promise.race([ytAuthInitPromise.catch(() => {}), new Promise(r => setTimeout(r, 8000))]);
+    }
+    if (!ytAuthReady || !ytAuth) {
+      const msg = authPendingInfo
+        ? ('Sign in required on PC: open ' + authPendingInfo.url + ' and enter code ' + authPendingInfo.code)
+        : 'Connecting Google account...';
+      return res.status(503).json({ error: msg });
+    }
   }
   return next();
 });
