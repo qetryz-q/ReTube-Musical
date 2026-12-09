@@ -7127,9 +7127,11 @@
         if (st) st.textContent = 'Error: ' + (data.error || 'Failed to save');
         return;
       }
-      myCloudData.custom_avatar = url;
+      const finalUrl = (data.profile && typeof data.profile.custom_avatar === 'string') ? data.profile.custom_avatar : url;
+      myCloudData.custom_avatar = finalUrl;
+      if (inp) inp.value = finalUrl;
       if (data.profile) myCloudData.profile = data.profile;
-      if (st) st.textContent = url ? ('Active ReTube avatar: ' + url) : 'Using Google account photo';
+      if (st) st.textContent = finalUrl ? ('Active ReTube avatar: ' + finalUrl) : 'Using Google account photo';
       if (myCloudData.profile) publishLivePayload(myCloudData.profile);
       pushCloudVault(true);
       updateAccountPreviewOnly();

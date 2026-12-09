@@ -343,7 +343,7 @@ def list_friends():
 
 # ── Фоновая синхронизация ─────────────────────────────────────
 
-def push_full_state(lib_data: dict, profile_extra: dict = None):
+def push_full_state(lib_data: dict, profile_extra: dict = None, include_profile: bool = True):
     """
     Полный пуш состояния: профиль + библиотека.
     Вызывается после изменений в save_local_lib().
@@ -365,8 +365,15 @@ def push_full_state(lib_data: dict, profile_extra: dict = None):
                 "plays_count": lib_data.get("plays_count", 0),
             })
 
-            # Пушим профиль
+            if not include_profile:
+                _last_push_ts = time.time()
+                return
+
+            # Пушим профиль (только если профиль реально инициализирован/редактировался)
             cp = lib_data.get("cloud_profile", {})
+            if not cp.get("updated_ts") and not profile_extra:
+                _last_push_ts = time.time()
+                return
             hist = lib_data.get("history", [])
             top5 = sorted(hist, key=lambda x: x.get("play_hits", 1), reverse=True)[:5]
             clean_top5 = [{
@@ -412,7 +419,7 @@ def start_background_sync(get_lib_fn):
                 continue
             try:
                 lib = get_lib_fn()
-                push_full_state(lib)
+                push_full_state(lib, include_profile=False)
             except Exception as e:
                 logger.warning("Background cloud sync error: %s", e)
 

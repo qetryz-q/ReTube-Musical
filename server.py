@@ -103,7 +103,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 1
+APP_BUILD = 2
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -587,6 +587,12 @@ def sync_cloud_profile():
     cp["banner"] = payload["banner"]
     cp["bio"] = payload["bio"]
     cp["mood"] = payload["mood"]
+    if isinstance(payload.get("stickers"), list):
+        for _st in payload["stickers"]:
+            if isinstance(_st, dict) and isinstance(_st.get("url"), str):
+                _su = _st["url"].strip()
+                if _su.startswith(("http://", "https://")) and not _looks_like_direct_image(_su):
+                    _st["url"] = resolve_any_image_url(_su)
     cp["stickers"] = payload["stickers"]
     if "custom_name" in body:
         cp["custom_name"] = str(body.get("custom_name") or "").strip()[:40]
@@ -608,6 +614,8 @@ def sync_cloud_profile():
         new_av = str(body.get("custom_avatar") or "").strip()[:1000]
         if new_av and not (new_av.startswith("http://") or new_av.startswith("https://")):
             return jsonify({"ok": False, "error": "Avatar URL must start with http:// or https://"}), 400
+        if new_av and not _looks_like_direct_image(new_av):
+            new_av = resolve_any_image_url(new_av)[:1000]
         cp["custom_avatar"] = new_av
         payload["custom_avatar"] = new_av
         if new_av:
@@ -2145,13 +2153,164 @@ IMG_SESSION.mount("https://", _img_adp)
 if auto_bypass.get_proxy_url():
     IMG_SESSION.proxies.update({"http": auto_bypass.get_proxy_url(), "https": auto_bypass.get_proxy_url()})
 
+
+# ── Универсальный резолвер картинок/GIF из любых веб-ссылок (pin.it, PicMix, Tenor, Giphy, Imgur и др.) ──
+import html as _html_mod
+import ipaddress as _ipaddr
+from urllib.parse import urljoin as _urljoin, urlparse as _uparse
+
+_RESOLVED_IMG_CACHE = {}
+_IMG_BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+def _is_safe_public_url(url: str) -> bool:
+    try:
+        p = _uparse(url)
+        if p.scheme not in ("http", "https") or not p.hostname:
+            return False
+        host = p.hostname.lower().strip("[]")
+        if host in ("localhost", "0.0.0.0") or host.endswith(".local"):
+            return False
+        try:
+            ip = _ipaddr.ip_address(host)
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+                return False
+        except ValueError:
+            pass
+        return True
+    except Exception:
+        return False
+
+def _looks_like_direct_image(url: str) -> bool:
+    try:
+        path = (_uparse(url).path or "").lower()
+        return any(path.endswith(ext) for ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp"))
+    except Exception:
+        return False
+
+def resolve_any_image_url(raw_url: str) -> str:
+    url = (raw_url or "").strip()
+    if not url or not _is_safe_public_url(url):
+        return url
+    now = time.time()
+    hit = _RESOLVED_IMG_CACHE.get(url)
+    if hit and (now - hit[1]) < 3600:
+        return hit[0]
+
+    resolved = url
+    try:
+        headers = {
+            "User-Agent": _IMG_BROWSER_UA,
+            "Accept": "text/html,application/xhtml+xml,image/avif,image/webp,image/*,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9,ru;q=0.8",
+        }
+        r = requests.get(url, headers=headers, timeout=8, allow_redirects=True, stream=True)
+        final_url = r.url or url
+        ct = (r.headers.get("Content-Type") or "").lower()
+
+        if ct.startswith("image/"):
+            r.close()
+            resolved = final_url
+        elif "text/html" in ct or "application/xhtml" in ct or not ct:
+            chunks = []
+            total = 0
+            for ch in r.iter_content(chunk_size=16384):
+                if not ch:
+                    break
+                chunks.append(ch)
+                total += len(ch)
+                if total >= 262144:
+                    break
+            r.close()
+            page = b"".join(chunks).decode("utf-8", errors="ignore")
+            host = (_uparse(final_url).hostname or "").lower()
+            cand = ""
+
+            # 1) Приоритет прямых GIF/WebP на гиф-площадках (PicMix, Tenor, Giphy)
+            if any(d in host for d in ("picmix.com", "tenor.com", "giphy.com")):
+                for pat in (
+                    r'https?://[^"\'\s<>]+?picmix\.com/output/pic/[^"\'\s<>]+?\.(?:gif|webp|png|jpg)',
+                    r'https?://media\.tenor\.com/[^"\'\s<>]+?\.gif',
+                    r'https?://media\d*\.giphy\.com/media/[^"\'\s<>]+?\.gif',
+                    r'https?://i\.giphy\.com/[^"\'\s<>]+?\.gif',
+                ):
+                    m = re.search(pat, page, re.IGNORECASE)
+                    if m:
+                        cand = m.group(0)
+                        break
+
+            # 2) Pinterest (pin.it -> pinterest.com): берём originals или 736x
+            if not cand and ("pinterest." in host or "pinimg.com" in host):
+                for pat in (
+                    r'https?://i\.pinimg\.com/originals/[^"\'\s<>]+?\.(?:gif|png|jpg|jpeg|webp)',
+                    r'https?://i\.pinimg\.com/736x/[^"\'\s<>]+?\.(?:gif|png|jpg|jpeg|webp)',
+                    r'https?://i\.pinimg\.com/564x/[^"\'\s<>]+?\.(?:gif|png|jpg|jpeg|webp)',
+                ):
+                    m = re.search(pat, page, re.IGNORECASE)
+                    if m:
+                        cand = m.group(0)
+                        break
+
+            # 3) Универсальные meta-теги (og:image, twitter:image, image_src)
+            if not cand:
+                meta_patterns = (
+                    r'<meta[^>]+(?:property|name)=["\']og:image:secure_url["\'][^>]+content=["\']([^"\']+)["\']',
+                    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:image:secure_url["\']',
+                    r'<meta[^>]+(?:property|name)=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+                    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']og:image["\']',
+                    r'<meta[^>]+(?:property|name)=["\']twitter:image(?::src)?["\'][^>]+content=["\']([^"\']+)["\']',
+                    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\']twitter:image(?::src)?["\']',
+                    r'<link[^>]+rel=["\']image_src["\'][^>]+href=["\']([^"\']+)["\']',
+                )
+                for pat in meta_patterns:
+                    m = re.search(pat, page, re.IGNORECASE)
+                    if m and m.group(1).strip():
+                        cand = m.group(1).strip()
+                        break
+
+            # 4) JSON-LD contentUrl / image
+            if not cand:
+                m = re.search(r'"(?:contentUrl|image|thumbnailUrl)"\s*:\s*"(https?://[^"]+\.(?:gif|png|jpe?g|webp)[^"]*)"', page, re.IGNORECASE)
+                if m:
+                    cand = m.group(1).replace("\\/", "/")
+
+            # 5) Первый осмысленный <img src="..."> (пропуская иконки/логотипы/трекеры)
+            if not cand:
+                for m in re.finditer(r'<img[^>]+src=["\']([^"\']+)["\']', page, re.IGNORECASE):
+                    u = m.group(1).strip()
+                    low = u.lower()
+                    if not u or low.startswith("data:") or any(bad in low for bad in ("favicon", "logo", "icon", "avatar_default", "pixel", "1x1", "spacer", ".svg")):
+                        continue
+                    cand = u
+                    break
+
+            if cand:
+                cand = _html_mod.unescape(cand).replace("\\u002F", "/").replace("\\/", "/").strip()
+                cand = _urljoin(final_url, cand)
+                if _is_safe_public_url(cand):
+                    resolved = cand
+        else:
+            r.close()
+    except Exception:
+        pass
+
+    if len(_RESOLVED_IMG_CACHE) > 200:
+        _RESOLVED_IMG_CACHE.pop(next(iter(_RESOLVED_IMG_CACHE)), None)
+    _RESOLVED_IMG_CACHE[url] = (resolved, now)
+    return resolved
+
+@app.route("/api/resolve_image_url", methods=["POST"])
+def api_resolve_image_url():
+    body = request.get_json(silent=True) or {}
+    raw = str(body.get("url") or "").strip()
+    if not raw or not _is_safe_public_url(raw):
+        return jsonify({"ok": False, "error": "Invalid URL"}), 400
+    resolved = resolve_any_image_url(raw)
+    return jsonify({"ok": True, "url": resolved})
+
 @app.route("/api/img_proxy")
 def api_img_proxy():
     raw = (request.args.get("url") or "").strip()
-    if not raw or not (raw.startswith("http://") or raw.startswith("https://")):
-        return Response(status=403)
-    _host = (_urlparse.urlsplit(raw).hostname or "").lower()
-    if not _host or _host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or _host.startswith(("127.", "10.", "192.168.", "169.254.")):
+    if not raw or not _is_safe_public_url(raw):
         return Response(status=403)
     now = time.time()
     with IMG_RAM_LOCK:
@@ -2159,17 +2318,31 @@ def api_img_proxy():
         if hit and (now - hit[2]) < 1800:
             return Response(hit[0], status=200, headers={"Content-Type": hit[1], "Cache-Control": "public, max-age=86400"})
     try:
-        r = IMG_SESSION.get(raw, headers={"User-Agent": "Mozilla/5.0"}, timeout=7)
+        target = raw
+        if not _looks_like_direct_image(target):
+            target = resolve_any_image_url(target)
+        parsed_t = _uparse(target)
+        hdrs = {
+            "User-Agent": _IMG_BROWSER_UA,
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Referer": f"{parsed_t.scheme}://{parsed_t.netloc}/",
+        }
+        r = IMG_SESSION.get(target, headers=hdrs, timeout=8, allow_redirects=True)
+        ct = (r.headers.get("Content-Type") or "").lower()
+        if r.ok and ("text/html" in ct or "application/xhtml" in ct):
+            target2 = resolve_any_image_url(target)
+            if target2 and target2 != target:
+                r = IMG_SESSION.get(target2, headers=hdrs, timeout=8, allow_redirects=True)
         if not r.ok:
             return Response(status=r.status_code)
         data = r.content
-        ct = r.headers.get("Content-Type", "image/jpeg")
-        if 0 < len(data) <= 300000:
+        out_ct = r.headers.get("Content-Type", "image/jpeg")
+        if 0 < len(data) <= 2000000:
             with IMG_RAM_LOCK:
                 if len(IMG_RAM_CACHE) >= 250:
                     IMG_RAM_CACHE.pop(next(iter(IMG_RAM_CACHE)), None)
-                IMG_RAM_CACHE[raw] = (data, ct, now)
-        return Response(data, status=200, headers={"Content-Type": ct, "Cache-Control": "public, max-age=86400"})
+                IMG_RAM_CACHE[raw] = (data, out_ct, now)
+        return Response(data, status=200, headers={"Content-Type": out_ct, "Cache-Control": "public, max-age=86400"})
     except Exception:
         return Response(status=502)
 
