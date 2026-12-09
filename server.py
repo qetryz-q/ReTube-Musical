@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 5
+APP_BUILD = 6
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -402,26 +402,63 @@ sync_ytdlp_cookies_from_browser_json()
 cloud_sync.init(USER_DATA_DIR)
 
 def _cloud_login_if_ready():
-    """Попытаться войти в облако если есть Google-авторизация."""
+    """Попытаться войти в облако если есть Google-авторизация (не зависит от доступности music.youtube.com)."""
     if not os.path.exists(BROWSER_FILE):
         return
     try:
-        g_uid = compute_google_uid(yt)
+        lib = load_local_lib()
+        cp = lib.setdefault("cloud_profile", {})
+        g_uid, handle = resolve_google_uid(yt, cp)
+        info = {}
+        try:
+            info = yt.get_account_info() or {}
+        except Exception:
+            info = {}
+
         if not g_uid:
-            return
-        handle = get_google_channel_handle(yt)
-        info = yt.get_account_info() or {}
-        name = info.get("accountName", "Guest")
-        avatar = (load_local_lib().get("cloud_profile", {}).get("custom_avatar") or "").strip()
-        result = cloud_sync.login_or_register(g_uid, handle, name, avatar)
+            g_uid = cp.get("google_locked_uid") or cp.get("uid") or ""
+        if not g_uid:
+            # Детерминированный UID из cookies/browser.json, если music.youtube.com недоступен
+            try:
+                bdata = json.load(open(BROWSER_FILE, encoding="utf-8"))
+                cstr = str(bdata.get("cookie") or bdata.get("Cookie") or "")
+                m_sid = re.search(r"(?:__Secure-3PAPISID|SAPISID|SID)=([^;\s]+)", cstr)
+                seed = m_sid.group(1) if m_sid else cstr[:128]
+                if seed:
+                    g_uid = "rtm_" + hashlib.sha256(("cookie|" + seed).encode("utf-8")).hexdigest()[:12]
+            except Exception:
+                pass
+        if not g_uid:
+            g_uid = "rtm_" + uuid.uuid4().hex[:12]
+
+        if not cp.get("uid"):
+            cp["uid"] = g_uid
+            cp["code"] = "RTM:" + g_uid
+            save_local_lib(lib, push_cloud=False)
+
+        name = cp.get("custom_name") or info.get("accountName") or "Guest"
+        avatar = (cp.get("custom_avatar") or "").strip() or info.get("accountPhotoUrl", "")
+        result = cloud_sync.login_or_register(g_uid, handle or "", name, avatar)
         if result:
-            # Восстанавливаем данные из облака
             lib = load_local_lib()
+            local_cp = lib.get("cloud_profile") or {}
+            local_tag = (local_cp.get("tag") or "").strip()
+            cloud_tag = ((result.get("profile") or {}).get("tag") or "").strip()
             lib = cloud_sync.merge_cloud_into_local(result, lib)
-            save_local_lib(lib)
-            logging.info("Cloud sync: account restored, friends=%d", len(result.get("friends", [])))
+            if local_tag and not cloud_tag:
+                # Допушиваем локальный #Tag, если пользователь успел задать его оффлайн
+                lib.setdefault("cloud_profile", {})["tag"] = local_tag
+                try:
+                    cloud_sync.push_profile({"tag": local_tag, "custom_name": local_cp.get("custom_name") or name})
+                except Exception:
+                    pass
+            save_local_lib(lib, push_cloud=False)
+            debug_logger.log(f"[CLOUD] login OK uid={result.get('uid')} friends={len(result.get('friends', []))}")
+        else:
+            debug_logger.log(f"[CLOUD] login_or_register returned None for uid={g_uid}")
     except Exception as e:
-        logging.warning("Cloud login failed (will retry later): %s", e)
+        debug_logger.log(f"[CLOUD] login exception: {e}")
+
 
 def _cloud_login_watchdog():
     """Автоматически повторяет вход в облако, пока не подключится (если сеть/YouTube моргнули при старте)."""
