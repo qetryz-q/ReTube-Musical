@@ -489,19 +489,66 @@ let activeVideoRequests = 0;
 
 let ytPublicReady = false;
 let ytAuthReady = false;
+let ytAuthInitPromise = null;
 let ytInitErr = '';
 let authPendingInfo = null;
 
+function readRetubeCookieHeader() {
+  try {
+    const p = typeof findRetubeCookiesFile === 'function' ? findRetubeCookiesFile() : null;
+    if (!p) return '';
+    const lines = fs.readFileSync(p, 'utf8').split(/\r?\n/);
+    const pairs = [];
+    let hasAuth = false;
+    for (const line of lines) {
+      if (!line || line.startsWith('#')) continue;
+      const cols = line.split('\t');
+      if (cols.length < 7) continue;
+      const dom = cols[0].toLowerCase();
+      if (!dom.includes('youtube.com') && !dom.includes('google.com')) continue;
+      const name = cols[5].trim();
+      const val = cols[6].trim();
+      if (!name || !val) continue;
+      if (name === 'SAPISID' || name === '__Secure-3PAPISID' || name === 'SID') hasAuth = true;
+      pairs.push(`${name}=${val}`);
+    }
+    return hasAuth ? pairs.join('; ') : '';
+  } catch {
+    return '';
+  }
+}
+
 async function initYouTube() {
   ytInitErr = '';
+  const tasks = [];
+
   if (!ytPublic) {
-    ytPublic = await Innertube.create({
-      fetch: retubeSmartFetch,
-      cache: new UniversalCache(true, './.cache_pub'),
-      generate_session_locally: true
-    });
-    ytPublicReady = true;
-    console.log('[MYTUBE] ytPublic ready');
+    tasks.push(
+      Innertube.create({
+        fetch: retubeSmartFetch,
+        cache: new UniversalCache(true, './.cache_pub'),
+        generate_session_locally: true
+      }).then((inst) => {
+        ytPublic = inst;
+        ytPublicReady = true;
+        console.log('[MYTUBE] ytPublic ready');
+      })
+    );
+  }
+
+  if (!ytVr) {
+    const vrType = ClientType.ANDROID_VR || ClientType.IOS || ClientType.ANDROID;
+    if (vrType) {
+      Innertube.create({
+        fetch: retubeSmartFetch,
+        client_type: vrType,
+        cache: new UniversalCache(true, './.cache_vr'),
+        generate_session_locally: true
+      }).then((inst) => {
+        ytVr = inst;
+        console.log('[MYTUBE] ytVr ready (' + vrType + ')');
+      }).catch(() => {});
+    }
   }
 
   if (!ytFast) {
@@ -519,94 +566,65 @@ async function initYouTube() {
     }
   }
 
-  if (!ytVr) {
-    const vrType = ClientType.ANDROID_VR || ClientType.IOS || ClientType.ANDROID;
-    if (vrType) {
-      Innertube.create({
-        fetch: retubeSmartFetch,
-        client_type: vrType,
-        cache: new UniversalCache(true, './.cache_vr'),
-        generate_session_locally: true
-      }).then((inst) => {
-        ytVr = inst;
-        console.log('[MYTUBE] ytVr ready (' + vrType + ')');
-      }).catch((e) => {
-        console.log('[MYTUBE] ytVr init err:', e?.message || e);
-      });
-    }
-  }
-
   if (!ytAuth) {
-    let retubeCookieHdr = '';
-    try {
-      const cf = findRetubeCookiesFile();
-      if (cf) {
-        const pairs = new Map();
-        for (const rawLine of fs.readFileSync(cf, 'utf8').split(/\r?\n/)) {
-          const ln = rawLine.trim();
-          if (!ln || ln.startsWith('#')) continue;
-          const parts = ln.split('\t');
-          if (parts.length >= 7) {
-            const dom = (parts[0] || '').toLowerCase();
-            if (dom.includes('youtube.com') || dom.includes('google.com')) {
-              pairs.set(parts[5], parts[6]);
-            }
-          }
-        }
-        const joined = [...pairs.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
-        if (joined.includes('SAPISID=') || joined.includes('__Secure-3PAPISID=')) {
-          retubeCookieHdr = joined;
+    const cookieHdr = readRetubeCookieHeader();
+    const authTask = (async () => {
+      if (cookieHdr) {
+        try {
+          const inst = await Innertube.create({
+            fetch: retubeSmartFetch,
+            cookie: cookieHdr,
+            cache: new UniversalCache(true, './.cache_cookie'),
+            generate_session_locally: true
+          });
+          ytAuth = inst;
+          authPendingInfo = null;
+          ytAuthReady = true;
+          console.log('[MYTUBE] Google auth OK (ReTube cookies, WEB client)');
+          syncAccountSets(true).catch(() => {});
+          return;
+        } catch (e) {
+          console.error('[MYTUBE] Cookie auth failed, falling back to TV OAuth:', e?.message || e);
         }
       }
-    } catch {}
 
-    if (retubeCookieHdr) {
       ytAuth = await Innertube.create({
         fetch: retubeSmartFetch,
-        cookie: retubeCookieHdr,
-        cache: new UniversalCache(true, './.cache_cookie'),
+        client_type: ClientType.TV,
+        cache: new UniversalCache(true, './.cache'),
         generate_session_locally: true
       });
-      authPendingInfo = null;
-      ytAuthReady = true;
-      console.log('[MYTUBE] Google auth OK (auto from ReTube cookies)');
-      syncAccountSets(true).catch(() => {});
-      return;
-    }
 
-    ytAuth = await Innertube.create({
-      fetch: retubeSmartFetch,
-      client_type: ClientType.TV,
-      cache: new UniversalCache(true, './.cache'),
-      generate_session_locally: true
-    });
+      ytAuth.session.on('auth-pending', (data) => {
+        authPendingInfo = { url: data.verification_url, code: data.user_code };
+      });
 
-    ytAuth.session.on('auth-pending', (data) => {
-      authPendingInfo = { url: data.verification_url, code: data.user_code };
-      console.log('=== GOOGLE LOGIN FOR VIDEO ===');
-      console.log('1. Open in browser: ' + data.verification_url);
-      console.log('2. Enter code: ' + data.user_code);
-    });
+      ytAuth.session.on('auth', () => {
+        authPendingInfo = null;
+        ytAuthReady = true;
+        console.log('[MYTUBE] Google auth OK');
+        ytAuth.session.oauth.cacheCredentials();
+        syncAccountSets(true).catch(() => {});
+      });
 
-    ytAuth.session.on('auth', () => {
-      authPendingInfo = null;
-      ytAuthReady = true;
-      console.log('[MYTUBE] Google auth OK');
-      ytAuth.session.oauth.cacheCredentials();
-      syncAccountSets(true).catch(() => {});
-    });
+      ytAuth.session.on('update-credentials', () => {
+        ytAuth.session.oauth.cacheCredentials();
+      });
 
-    ytAuth.session.on('update-credentials', () => {
-      ytAuth.session.oauth.cacheCredentials();
-    });
+      ytAuth.session.signIn().then(() => {
+        authPendingInfo = null;
+        ytAuthReady = true;
+        syncAccountSets(true).catch(() => {});
+      }).catch((e) => {
+        console.error('[MYTUBE] Auth signIn error:', e?.message || e);
+      });
+    })();
+    ytAuthInitPromise = authTask;
+    tasks.push(authTask.catch(() => {}));
+  }
 
-    ytAuth.session.signIn().then(() => {
-      authPendingInfo = null;
-      ytAuthReady = true;
-      syncAccountSets(true).catch(() => {});
-    }).catch((e) => {
-      console.error('[MYTUBE] Auth signIn error:', e?.message || e);
-    });
+  if (tasks.length) {
+    await Promise.allSettled(tasks);
   }
 }
 
@@ -1264,12 +1282,40 @@ app.get('/api/home', async (req, res) => {
   try {
     const cont = req.query.continuation;
     const payload = cont ? { continuation: cont } : { browseId: 'FEwhat_to_watch' };
-    const client = (ytAuthReady && ytAuth) ? ytAuth : ytPublic;
-    const response = await client.actions.execute('/browse', payload);
-    res.json({
-      videos: uniqueById(extractRawVideos(response.data)),
-      continuation: extractContinuation(response.data)
-    });
+    if (!cont && !ytAuthReady && ytAuthInitPromise) {
+      await Promise.race([ytAuthInitPromise.catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
+    }
+    const primary = (ytAuthReady && ytAuth) ? ytAuth : ytPublic;
+    let response = await primary.actions.execute('/browse', payload);
+    let videos = uniqueById(extractRawVideos(response.data));
+    let continuation = extractContinuation(response.data);
+
+    if (!cont && videos.length === 0) {
+      const secondary = (primary === ytAuth) ? ytPublic : (ytAuthReady && ytAuth ? ytAuth : null);
+      if (secondary) {
+        try {
+          const r2 = await secondary.actions.execute('/browse', payload);
+          const v2 = uniqueById(extractRawVideos(r2.data));
+          if (v2.length > 0) {
+            videos = v2;
+            continuation = extractContinuation(r2.data);
+          }
+        } catch {}
+      }
+    }
+
+    if (!cont && videos.length === 0 && ytPublic) {
+      try {
+        const r3 = await ytPublic.actions.execute('/browse', { browseId: 'FEtrending' });
+        const v3 = uniqueById(extractRawVideos(r3.data));
+        if (v3.length > 0) {
+          videos = v3;
+          continuation = extractContinuation(r3.data);
+        }
+      } catch {}
+    }
+
+    res.json({ videos, continuation });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -2047,7 +2093,7 @@ app.get('/api/video/:id/meta', async (req, res) => {
 
 
 const ytiStreamCache = new Map();
-const fastClientFails = { android_vr: { n: 0, until: 0 },  web_pub: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 }, web_auth: { n: 0, until: 0 } };
+const fastClientFails = { android_vr: { n: 0, until: 0 }, web_pub: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 } };
 const DESKTOP_CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function canUseFastClient(tag) {
@@ -2090,6 +2136,7 @@ async function resolveInnertubeClientStreams(id, client, tag, prefQuality = 720,
     const baseHeaders = { 'User-Agent': ua };
 
     const decipherOne = async (f) => {
+      if (tag === 'android_vr' && typeof f.url === 'string' && f.url.startsWith('http')) return f.url;
       try {
         if (typeof f.decipher === 'function' && sessionPlayer) {
           const u = await f.decipher(sessionPlayer);
@@ -2276,9 +2323,6 @@ async function getStreamsFast(id, prefQuality = 720, isPreload = false) {
   }
   if (!val && ytFast) {
     val = await resolveInnertubeClientStreams(id, ytFast, 'web_emb', prefQuality, isPreload);
-  }
-  if (!val && ytAuth) {
-    val = await resolveInnertubeClientStreams(id, ytAuth, 'web_auth', prefQuality, isPreload);
   }
 
   if (val && val.qualities.length) {
