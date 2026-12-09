@@ -5109,22 +5109,33 @@
 </div>
 
 <!-- ОКНО ПРОВЕРКИ ОБНОВЛЕНИЙ GITHUB (2007 WIZARD) -->
-<div id="updateModalOverlay" style="position:fixed; inset:0; z-index:1100; background:rgba(15,30,55,0.78); display:none; align-items:center; justify-content:center; padding:10px;">
-  <div class="retro-window" style="max-width:420px; text-align:left;">
+<div id="updateModalOverlay" style="position:fixed; inset:0; z-index:1100; background:rgba(0,0,0,0.68); backdrop-filter:blur(4px); -webkit-backdrop-filter:blur(4px); display:none; align-items:center; justify-content:center; padding:12px;">
+  <div class="retro-window" style="max-width:420px; width:100%; text-align:left; background:var(--bg-box); color:var(--text-main); border:2px solid var(--border-main); box-shadow:0 12px 32px rgba(0,0,0,0.45); font-family:var(--font-main);">
     <div class="win-titlebar">
       <span id="updWinTitle">&#9733; ReTube — Update Available</span>
       <div class="win-btns">
         <button class="win-btn win-btn-close" id="updCloseBtn" onclick="closeUpdateModal(false)">X</button>
       </div>
     </div>
-    <div style="padding:12px; font-size:11px; color:#000;">
-      <div style="display:flex; gap:10px; align-items:center; margin-bottom:8px;">
-        <div style="width:42px; height:42px; background:linear-gradient(180deg,#4B79B8,#1B365D); border:2px outset #8BB8E8; color:#FFF; font-family:'Arial Black',sans-serif; font-size:20px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">&#8593;</div>
-        <div>
-          <div id="updReleaseName" style="font-size:13px; font-weight:bold; color:#003399;">New Version Available!</div>
-          <div style="font-size:10px; color:#333;">Installed: <b id="updCurVer">2.9.0</b> &rarr; Latest: <b id="updNewVer" style="color:#145214;">2.9.0</b></div>
+    <div style="padding:12px; font-size:11px; background:var(--bg-box); color:var(--text-main);">
+      <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+        <div style="width:42px; height:42px; background:var(--banner-grad); border:2px solid var(--border-main); border-radius:4px; color:#FFF; font-family:'Arial Black',sans-serif; font-size:20px; display:flex; align-items:center; justify-content:center; flex-shrink:0; text-shadow:0 1px 2px rgba(0,0,0,0.5);">&#8593;</div>
+        <div style="min-width:0;">
+          <div id="updReleaseName" style="font-size:13px; font-weight:bold; color:var(--text-link); line-height:1.25;">New Version Available!</div>
+          <div style="font-size:10.5px; color:var(--text-sub); margin-top:2px;">Installed: <b id="updCurVer" style="color:var(--text-main);">3.0.3</b> &rarr; Latest: <b id="updNewVer" style="color:var(--text-link);">3.0.3</b></div>
         </div>
       </div>
+      <div style="background:var(--bg-alt); color:var(--text-main); border:1px solid var(--border-box); border-radius:3px; padding:8px 10px; max-height:140px; overflow-y:auto; font-family:var(--font-main); font-size:11px; line-height:1.45; white-space:pre-wrap; margin-bottom:8px;" id="updNotesBox"></div>
+      <div style="background:var(--bg-blue); border:1px solid var(--border-main); border-radius:3px; padding:6px 8px; font-size:10.5px; color:var(--text-main); margin-bottom:10px; line-height:1.35;">
+        <b>Easy Update:</b> Your Google sign-in, playlists, friends &amp; banner stickers are stored safely in your system profile and will load automatically in the new version.
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:6px; flex-wrap:wrap;">
+        <button class="btn-classic" id="updStayBtn" onclick="closeUpdateModal(true)">Stay on Current Version</button>
+        <button class="btn-green" id="updDownloadBtn" onclick="openGithubDownload()">Download from GitHub</button>
+      </div>
+    </div>
+  </div>
+</div>
       <div style="background:#FFF; border:1px inset #666; padding:6px 8px; max-height:130px; overflow-y:auto; font-family:'Courier New',monospace; font-size:10.5px; white-space:pre-wrap; margin-bottom:8px;" id="updNotesBox"></div>
       <div style="background:#EEF4FA; border:1px solid #6E99C9; padding:5px 7px; font-size:10px; color:#1B365D; margin-bottom:10px;">
         <b>Easy Update:</b> Your Google sign-in, playlists, friends &amp; banner stickers are stored safely in your system profile and will load automatically in the new version.

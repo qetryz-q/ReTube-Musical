@@ -103,6 +103,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
+APP_BUILD = 1
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -1916,11 +1917,12 @@ def check_github_update():
     if is_mock:
         return jsonify({
             "update_available": True,
+            "mandatory": False,
             "is_test": True,
-            "current_version": APP_VERSION,
-            "latest_version": "2.9.0-test",
-            "release_name": "ReTube Musical v2.9.0 (Test Preview)",
-            "notes": "• Custom Retro Scrollbars (Windows XP / Winamp)\n• Download folder selection & automatic music migration\n• High-reliability YouTube audio downloader\n• Permanent Cloud Sync integration",
+            "current_version": f"{APP_VERSION} (b{APP_BUILD})" if APP_BUILD > 1 else APP_VERSION,
+            "latest_version": f"{APP_VERSION}-test",
+            "release_name": f"ReTube Musical v{APP_VERSION} (Test Preview)",
+            "notes": "• Theme-aware Update Window (adapts to every skin)\n• Build-level hotfix updates without bumping GitHub tag\n• MyTube HD 1080p60 & instant Home feed",
             "download_url": f"https://github.com/{GITHUB_REPO}/releases"
         })
     try:
@@ -1932,23 +1934,45 @@ def check_github_update():
         if r.ok:
             rel = r.json()
             tag = (rel.get("tag_name") or "").lstrip("vV")
-            if tag and parse_ver_tuple(tag) > parse_ver_tuple(APP_VERSION):
+            raw_body = rel.get("body") or ""
+
+            is_android = bool(os.environ.get("ANDROID_ARGUMENT") or os.environ.get("ANDROID_PRIVATE") or os.path.exists("/data/data"))
+            plat_key = "android" if is_android else "windows"
+
+            m_all = re.search(r"<!--\s*build\s*:\s*(\d+)\s*-->", raw_body, re.IGNORECASE)
+            m_plat = re.search(rf"<!--\s*build-{plat_key}\s*:\s*(\d+)\s*-->", raw_body, re.IGNORECASE)
+            remote_build = max(
+                int(m_all.group(1)) if m_all else 0,
+                int(m_plat.group(1)) if m_plat else 0,
+            )
+            clean_notes = re.sub(r"<!--\s*build(?:-[a-z]+)?\s*:\s*\d+\s*-->", "", raw_body, flags=re.IGNORECASE).strip()
+
+            tag_t = parse_ver_tuple(tag) if tag else (0, 0, 0)
+            cur_t = parse_ver_tuple(APP_VERSION)
+            is_newer = bool(tag) and (
+                tag_t > cur_t or (tag_t == cur_t and remote_build > APP_BUILD)
+            )
+
+            if is_newer:
                 dl_url = rel.get("html_url") or f"https://github.com/{GITHUB_REPO}/releases/latest"
-                wanted_ext = ".apk" if os.environ.get("RETUBE_ANDROID_APK") == "1" else (".exe" if sys.platform == "win32" else "")
-                if wanted_ext:
-                    for asset in (rel.get("assets") or []):
-                        aname = str(asset.get("name") or "").lower()
-                        if aname.endswith(wanted_ext) and asset.get("browser_download_url"):
-                            dl_url = asset["browser_download_url"]
-                            break
+                assets = rel.get("assets") or []
+                want_ext = ".apk" if is_android else ".exe"
+                for a in assets:
+                    name = (a.get("name") or "").lower()
+                    if name.endswith(want_ext) and a.get("browser_download_url"):
+                        dl_url = a["browser_download_url"]
+                        break
+
+                latest_label = f"{tag} (build {remote_build})" if (tag_t == cur_t and remote_build > 1) else tag
+                cur_label = f"{APP_VERSION} (build {APP_BUILD})" if (tag_t == cur_t and remote_build > 1) else APP_VERSION
                 return jsonify({
                     "update_available": True,
                     "mandatory": True,
                     "is_test": False,
-                    "current_version": APP_VERSION,
-                    "latest_version": tag,
+                    "current_version": cur_label,
+                    "latest_version": latest_label,
                     "release_name": rel.get("name") or f"ReTube Musical v{tag}",
-                    "notes": (rel.get("body") or "Bug fixes and stability improvements.")[:600],
+                    "notes": (clean_notes or "Bug fixes and stability improvements.")[:600],
                     "download_url": dl_url
                 })
     except Exception:
@@ -1958,6 +1982,7 @@ def check_github_update():
         "current_version": APP_VERSION,
         "latest_version": APP_VERSION
     })
+
 
 def _serialize_library_endpoint(view):
     @functools.wraps(view)
