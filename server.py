@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 3
+APP_BUILD = 4
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -681,21 +681,19 @@ def _detect_image_ext_mime(filename, raw_bytes, fallback_mime=""):
             return k, m
     return "", ""
 
-def _verify_uploaded_image_url(url: str) -> bool:
-    try:
-        r = requests.get(
-            url,
-            headers={"User-Agent": _IMG_BROWSER_UA, "Accept": "image/*,*/*;q=0.8"},
-            timeout=6,
-            allow_redirects=True,
-            stream=True,
-        )
-        ok = r.status_code == 200
-        ct = (r.headers.get("Content-Type") or "").lower()
-        r.close()
-        return ok and ("text/html" not in ct)
-    except Exception:
-        return False
+def _verify_uploaded_image_url(url: str, proxies=None) -> bool:
+    hdrs = {"User-Agent": _IMG_BROWSER_UA, "Accept": "image/*,*/*;q=0.8"}
+    for prx in ([proxies, None] if proxies else [None]):
+        try:
+            r = requests.get(url, headers=hdrs, proxies=prx, timeout=6, allow_redirects=True, stream=True)
+            ok = r.status_code == 200
+            ct = (r.headers.get("Content-Type") or "").lower()
+            r.close()
+            if ok and ("text/html" not in ct):
+                return True
+        except Exception:
+            pass
+    return False
 
 def _upload_image_to_public_host(filename, raw_bytes, mime_type):
     det_ext, det_mime = _detect_image_ext_mime(filename, raw_bytes, mime_type)
@@ -704,37 +702,51 @@ def _upload_image_to_public_host(filename, raw_bytes, mime_type):
         base = re.sub(r"[^a-zA-Z0-9_-]", "_", base)[:32] or "image"
         filename = base + det_ext
         mime_type = det_mime
+
     ua = {"User-Agent": _IMG_BROWSER_UA}
+    bp = None
+    try:
+        bp = auto_bypass.get_proxy_url()
+    except Exception:
+        bp = None
+    proxies = {"http": bp, "https": bp} if bp else None
+
+    def _post(url, **kw):
+        kw.setdefault("headers", ua)
+        kw.setdefault("timeout", 15)
+        if proxies:
+            try:
+                return requests.post(url, proxies=proxies, **kw)
+            except Exception:
+                pass
+        return requests.post(url, **kw)
+
     hosts = [
-        ("catbox.moe", lambda: requests.post(
+        ("catbox.moe", lambda: _post(
             "https://catbox.moe/user/api.php",
             data={"reqtype": "fileupload"},
             files={"fileToUpload": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
         )),
-        ("qu.ax", lambda: requests.post(
+        ("qu.ax", lambda: _post(
             "https://qu.ax/upload.php",
             files={"files[]": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
         )),
-        ("uguu.se", lambda: requests.post(
+        ("freeimage.host", lambda: _post(
+            "https://freeimage.host/api/1/upload",
+            data={"key": "6d207e02198a847aa98d0a2a901485a5", "action": "upload", "format": "json"},
+            files={"source": (filename, raw_bytes, mime_type)},
+        )),
+        ("uguu.se", lambda: _post(
             "https://uguu.se/upload",
             files={"files[]": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
         )),
-        ("freeimage.host", lambda: requests.post(
-            "https://freeimage.host/api/1/upload",
-            data={"key": "6d207e02198a847aa98d0a2a901485a5", "action": "upload"},
-            files={"source": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
-        )),
-        ("0x0.st", lambda: requests.post(
-            "https://0x0.st",
-            files={"file": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
+        ("pixhost.to", lambda: _post(
+            "https://api.pixhost.to/images",
+            data={"content_type": "0", "max_th_size": "420"},
+            files={"img": (filename, raw_bytes, mime_type)},
         )),
     ]
-    last_err = "All hosts failed"
+    errs = []
     for name, fn in hosts:
         try:
             r = fn()
@@ -742,26 +754,31 @@ def _upload_image_to_public_host(filename, raw_bytes, mime_type):
                 u = ""
                 if name == "freeimage.host":
                     j = r.json()
-                    u = ((j.get("image") or {}).get("url") or "").strip()
+                    img_obj = j.get("image") or {}
+                    u = (img_obj.get("url") or (img_obj.get("image") or {}).get("url") or "").strip()
                 elif name in ("qu.ax", "uguu.se"):
                     j = r.json()
                     arr = j.get("files") or []
                     if arr and isinstance(arr[0], dict):
                         u = (arr[0].get("url") or "").strip()
+                elif name == "pixhost.to":
+                    j = r.json()
+                    show_u = (j.get("show_url") or "").strip()
+                    if show_u:
+                        u = resolve_any_image_url(show_u)
                 else:
                     txt = (r.text or "").strip()
                     if txt.startswith("http://") or txt.startswith("https://"):
                         u = txt.splitlines()[0].strip()
                 if u.startswith("http"):
-                    if _verify_uploaded_image_url(u):
+                    if _verify_uploaded_image_url(u, proxies=proxies):
                         return u, name, None
-                    last_err = f"{name}: uploaded URL returned 404/invalid"
+                    errs.append(f"{name}: dead URL")
                     continue
-            last_err = f"{name}: HTTP {r.status_code}"
+            errs.append(f"{name}: HTTP {r.status_code}")
         except Exception as e:
-            last_err = f"{name}: {e}"
-    return None, None, last_err
-
+            errs.append(f"{name}: {type(e).__name__}")
+    return None, None, "; ".join(errs) or "All hosts failed"
 
 @app.route("/api/profile/upload_avatar", methods=["POST"])
 def upload_custom_avatar():
