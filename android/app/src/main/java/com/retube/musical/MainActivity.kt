@@ -135,54 +135,6 @@ class MainActivity : AppCompatActivity() {
                             addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
                         startActivity(android.content.Intent.createChooser(share, "Поделиться файлом лога"))
-                    } else {
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Не удалось сохранить файл лога",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                } catch (e: Exception) {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "Ошибка сохранения лога: ${e.message}",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-                        val uri = contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
-                        if (uri != null) {
-                            contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                            savedUri = uri
-                        }
-                    } else {
-                        val dlDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-                        dlDir.mkdirs()
-                        val outFile = java.io.File(dlDir, finalName)
-                        outFile.writeBytes(bytes)
-                        savedUri = android.net.Uri.fromFile(outFile)
-                    }
-
-                    if (savedUri != null) {
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Лог сохранён в Загрузки: $finalName",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_STREAM, savedUri)
-                            putExtra(android.content.Intent.EXTRA_SUBJECT, finalName)
-                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        startActivity(android.content.Intent.createChooser(share, "Поделиться файлом лога"))
-                    } else {
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Не удалось сохранить файл лога",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
                     }
                 } catch (e: Exception) {
                     android.widget.Toast.makeText(
