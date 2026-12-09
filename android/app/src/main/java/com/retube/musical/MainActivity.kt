@@ -99,7 +99,7 @@ class MainActivity : AppCompatActivity() {
                         .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                         .removeSuffix(".log")
                         .removeSuffix(".txt")
-                    val finalName = "${cleanBase}_${ts}.log"
+                    val finalName = cleanBase + "_" + ts + ".log"
                     val bytes = text.toByteArray(Charsets.UTF_8)
 
                     var savedUri: android.net.Uri? = null
@@ -125,7 +125,7 @@ class MainActivity : AppCompatActivity() {
                     if (savedUri != null) {
                         android.widget.Toast.makeText(
                             this@MainActivity,
-                            "Лог сохранён в Загрузки: $finalName",
+                            "Лог сохранён в Загрузки: " + finalName,
                             android.widget.Toast.LENGTH_LONG
                         ).show()
                         val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -139,34 +139,11 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) {
                     android.widget.Toast.makeText(
                         this@MainActivity,
-                        "Ошибка сохранения лога: ${e.message}",
+                        "Ошибка сохранения лога: " + (e.message ?: "error"),
                         android.widget.Toast.LENGTH_LONG
                     ).show()
                 }
             }
-        }
-                    conn.disconnect()
-                } catch (e: Exception) {
-                    serverLog = "Failed to fetch server log: ${e.message}"
-                }
-                val combined = buildString {
-                    append(serverLog)
-                    if (frontendLogs.isNotBlank()) {
-                        append("\n\n=== FRONTEND LOGS ===\n")
-                        append(frontendLogs)
-                    }
-                }
-                runOnUiThread {
-                    try {
-                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "ReTube Musical Debug Log")
-                            putExtra(Intent.EXTRA_TEXT, combined.takeLast(60000))
-                        }
-                        startActivity(Intent.createChooser(sendIntent, "Отправить / сохранить лог ReTube"))
-                    } catch (_: Exception) {}
-                }
-            }.start()
         }
 
         @JavascriptInterface
