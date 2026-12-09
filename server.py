@@ -57,20 +57,22 @@ def api_resolve_sticker_url():
         return jsonify({"ok": False, "error": f"Не удалось открыть ссылку: {str(e)[:120]}"}), 502
 
 @app.route("/api/stickers/upload", methods=["POST"])
-def api_upload_custom_sticker():
+def upload_custom_sticker():
     f = request.files.get("file")
-    if not f or not f.filename:
-        return jsonify({"ok": False, "error": "Файл не выбран"}), 400
-    ext = os.path.splitext(f.filename)[1].lower()
-    if ext not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
-        return jsonify({"ok": False, "error": "Поддерживаются PNG, JPG, WEBP, GIF"}), 400
+    if not f:
+        return jsonify({"ok": False, "error": "No file provided"}), 400
     raw = f.read()
-    if not raw or len(raw) > 10 * 1024 * 1024:
-        return jsonify({"ok": False, "error": "Файл пустой или больше 10 МБ"}), 400
-    mime = f.mimetype or mimetypes.guess_type(f.filename)[0] or "image/png"
-    url, host, err = _upload_image_to_public_host(f.filename, raw, mime)
+    if not raw:
+        return jsonify({"ok": False, "error": "Empty file"}), 400
+    if len(raw) > 10 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "Max file size is 10 MB"}), 400
+    det_ext, det_mime = _detect_image_ext_mime(f.filename, raw, f.mimetype or "")
+    if not det_ext:
+        return jsonify({"ok": False, "error": "Allowed formats: PNG, JPG, WEBP, GIF, BMP"}), 400
+    fname = (os.path.splitext(os.path.basename(f.filename or "sticker"))[0] or "sticker") + det_ext
+    url, host, err = _upload_image_to_public_host(fname, raw, det_mime)
     if not url:
-        return jsonify({"ok": False, "error": f"Ошибка загрузки ({err})"}), 502
+        return jsonify({"ok": False, "error": f"Upload failed ({err})"}), 502
     return jsonify({"ok": True, "url": url, "host": host})
 
 @app.route("/api/stickers/list")
@@ -103,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 2
+APP_BUILD = 3
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -655,13 +657,69 @@ def sync_cloud_profile():
     return jsonify({"ok": True, "code": cp["code"], "uid": cp["uid"], "profile": payload})
 
 
+def _detect_image_ext_mime(filename, raw_bytes, fallback_mime=""):
+    ext = os.path.splitext(filename or "")[1].lower()
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png", "image/png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return ".jpg", "image/jpeg"
+    if raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        return ".gif", "image/gif"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return ".webp", "image/webp"
+    if raw_bytes.startswith(b"BM"):
+        return ".bmp", "image/bmp"
+    ext_map = {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+        ".jfif": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp"
+    }
+    if ext in ext_map:
+        return (".jpg" if ext in (".jpeg", ".jfif") else ext), ext_map[ext]
+    fm = (fallback_mime or "").lower()
+    for k, m in ((".png", "image/png"), (".jpg", "image/jpeg"), (".gif", "image/gif"), (".webp", "image/webp"), (".bmp", "image/bmp")):
+        if m in fm:
+            return k, m
+    return "", ""
+
+def _verify_uploaded_image_url(url: str) -> bool:
+    try:
+        r = requests.get(
+            url,
+            headers={"User-Agent": _IMG_BROWSER_UA, "Accept": "image/*,*/*;q=0.8"},
+            timeout=6,
+            allow_redirects=True,
+            stream=True,
+        )
+        ok = r.status_code == 200
+        ct = (r.headers.get("Content-Type") or "").lower()
+        r.close()
+        return ok and ("text/html" not in ct)
+    except Exception:
+        return False
+
 def _upload_image_to_public_host(filename, raw_bytes, mime_type):
-    ua = {"User-Agent": "ReTubeMusical/2.9"}
+    det_ext, det_mime = _detect_image_ext_mime(filename, raw_bytes, mime_type)
+    if det_ext:
+        base = os.path.splitext(os.path.basename(filename or "image"))[0] or "image"
+        base = re.sub(r"[^a-zA-Z0-9_-]", "_", base)[:32] or "image"
+        filename = base + det_ext
+        mime_type = det_mime
+    ua = {"User-Agent": _IMG_BROWSER_UA}
     hosts = [
         ("catbox.moe", lambda: requests.post(
             "https://catbox.moe/user/api.php",
             data={"reqtype": "fileupload"},
             files={"fileToUpload": (filename, raw_bytes, mime_type)},
+            headers=ua, timeout=20
+        )),
+        ("qu.ax", lambda: requests.post(
+            "https://qu.ax/upload.php",
+            files={"files[]": (filename, raw_bytes, mime_type)},
+            headers=ua, timeout=20
+        )),
+        ("uguu.se", lambda: requests.post(
+            "https://uguu.se/upload",
+            files={"files[]": (filename, raw_bytes, mime_type)},
             headers=ua, timeout=20
         )),
         ("freeimage.host", lambda: requests.post(
@@ -675,26 +733,30 @@ def _upload_image_to_public_host(filename, raw_bytes, mime_type):
             files={"file": (filename, raw_bytes, mime_type)},
             headers=ua, timeout=20
         )),
-        ("envs.sh", lambda: requests.post(
-            "https://envs.sh",
-            files={"file": (filename, raw_bytes, mime_type)},
-            headers=ua, timeout=20
-        )),
     ]
     last_err = "All hosts failed"
     for name, fn in hosts:
         try:
             r = fn()
             if r.status_code in (200, 201):
+                u = ""
                 if name == "freeimage.host":
                     j = r.json()
                     u = ((j.get("image") or {}).get("url") or "").strip()
-                    if u.startswith("http"):
-                        return u, name, None
+                elif name in ("qu.ax", "uguu.se"):
+                    j = r.json()
+                    arr = j.get("files") or []
+                    if arr and isinstance(arr[0], dict):
+                        u = (arr[0].get("url") or "").strip()
                 else:
                     txt = (r.text or "").strip()
                     if txt.startswith("http://") or txt.startswith("https://"):
-                        return txt.splitlines()[0].strip(), name, None
+                        u = txt.splitlines()[0].strip()
+                if u.startswith("http"):
+                    if _verify_uploaded_image_url(u):
+                        return u, name, None
+                    last_err = f"{name}: uploaded URL returned 404/invalid"
+                    continue
             last_err = f"{name}: HTTP {r.status_code}"
         except Exception as e:
             last_err = f"{name}: {e}"
@@ -704,21 +766,20 @@ def _upload_image_to_public_host(filename, raw_bytes, mime_type):
 @app.route("/api/profile/upload_avatar", methods=["POST"])
 def upload_custom_avatar():
     f = request.files.get("file")
-    if not f or not f.filename:
+    if not f:
         return jsonify({"ok": False, "error": "No file provided"}), 400
-    ext = os.path.splitext(f.filename)[1].lower()
-    allowed = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
-    if ext not in allowed:
-        return jsonify({"ok": False, "error": "Allowed formats: PNG, JPG, WEBP, GIF"}), 400
     raw = f.read()
     if not raw:
         return jsonify({"ok": False, "error": "Empty file"}), 400
     if len(raw) > 10 * 1024 * 1024:
         return jsonify({"ok": False, "error": "Max file size is 10 MB"}), 400
-    mime = f.mimetype or mimetypes.guess_type(f.filename)[0] or "application/octet-stream"
-    url, host, err = _upload_image_to_public_host(f.filename, raw, mime)
+    det_ext, det_mime = _detect_image_ext_mime(f.filename, raw, f.mimetype or "")
+    if not det_ext:
+        return jsonify({"ok": False, "error": "Allowed formats: PNG, JPG, WEBP, GIF, BMP"}), 400
+    fname = (os.path.splitext(os.path.basename(f.filename or "avatar"))[0] or "avatar") + det_ext
+    url, host, err = _upload_image_to_public_host(fname, raw, det_mime)
     if not url:
-        return jsonify({"ok": False, "error": f"Upload failed ({err}). Try pasting a direct image/GIF URL instead."}), 502
+        return jsonify({"ok": False, "error": f"Upload failed ({err}). Try pasting an image link instead."}), 502
 
     lib = load_local_lib()
     cp = lib.setdefault("cloud_profile", {})
