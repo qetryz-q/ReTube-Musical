@@ -92,15 +92,37 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun exportLogs(text: String, filename: String = "retube_debug.log") {
-            runOnUiThread {
+            Thread {
                 try {
+                    var finalText = text
+                    if (finalText.isBlank()) {
+                        try {
+                            val conn = java.net.URL("http://127.0.0.1:5000/api/debug/log").openConnection() as java.net.HttpURLConnection
+                            conn.connectTimeout = 3000
+                            conn.readTimeout = 5000
+                            finalText = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                            conn.disconnect()
+                        } catch (_: Exception) {}
+                    }
+                    if (finalText.isBlank()) {
+                        val sb = StringBuilder()
+                        val pyLog = java.io.File(filesDir, "retube_debug.log")
+                        if (pyLog.exists()) sb.append(pyLog.readText(Charsets.UTF_8))
+                        val nodeLog = java.io.File(filesDir, "mytube_node.log")
+                        if (nodeLog.exists()) sb.append("\n\n=== MYTUBE NODE LOG ===\n").append(nodeLog.readText(Charsets.UTF_8))
+                        finalText = sb.toString()
+                    }
+                    if (finalText.isBlank()) {
+                        finalText = "ReTube Debug Log is empty."
+                    }
+
                     val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
                     val cleanBase = (filename.ifBlank { "retube_debug.log" })
                         .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                         .removeSuffix(".log")
                         .removeSuffix(".txt")
                     val finalName = cleanBase + "_" + ts + ".log"
-                    val bytes = text.toByteArray(Charsets.UTF_8)
+                    val bytes = finalText.toByteArray(Charsets.UTF_8)
 
                     var savedUri: android.net.Uri? = null
                     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -122,28 +144,32 @@ class MainActivity : AppCompatActivity() {
                         savedUri = android.net.Uri.fromFile(outFile)
                     }
 
-                    if (savedUri != null) {
-                        android.widget.Toast.makeText(
-                            this@MainActivity,
-                            "Лог сохранён в Загрузки: " + finalName,
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
-                        val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(android.content.Intent.EXTRA_STREAM, savedUri)
-                            putExtra(android.content.Intent.EXTRA_SUBJECT, finalName)
-                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    runOnUiThread {
+                        if (savedUri != null) {
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                "Лог сохранён в Загрузки: " + finalName,
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(android.content.Intent.EXTRA_STREAM, savedUri)
+                                putExtra(android.content.Intent.EXTRA_SUBJECT, finalName)
+                                addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            startActivity(android.content.Intent.createChooser(share, "Поделиться файлом лога"))
                         }
-                        startActivity(android.content.Intent.createChooser(share, "Поделиться файлом лога"))
                     }
                 } catch (e: Exception) {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "Ошибка сохранения лога: " + (e.message ?: "error"),
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+                    runOnUiThread {
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            "Ошибка сохранения лога: " + (e.message ?: "error"),
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
                 }
-            }
+            }.start()
         }
 
         @JavascriptInterface
