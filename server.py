@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 13
+APP_BUILD = 14
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -278,7 +278,7 @@ def save_local_lib(data, push_cloud=True):
             backup_tmp = LIB_BACKUP_FILE + ".tmp"
             try:
                 import shutil
-                shutil.copy2(LIB_FILE, backup_tmp)
+                shutil.copyfile(LIB_FILE, backup_tmp)
                 os.replace(backup_tmp, LIB_BACKUP_FILE)
             except Exception as e:
                 logging.warning("Could not update ReTube library backup: %s", e)
@@ -1537,6 +1537,270 @@ def get_lyrics(video_id):
             pass
     return jsonify({"lyrics": "Lyrics not available for this track.", "lines": [], "hasTimestamps": False, "source": ""})
 
+
+# === MY WAVE (SMART PERSONALIZED MUSIC RADIO) ===
+_WAVE_MOOD_KEYWORDS = {
+    "energetic": ["phonk", "rock", "metal", "remix", "club", "dance", "workout", "trap", "drum", "bass", "hard", "hyperpop", "edm", "fast", "mix"],
+    "chill": ["chill", "lofi", "lo-fi", "acoustic", "ambient", "slowed", "soft", "relax", "night", "vibe", "indie", "jazz", "bossa"],
+    "sad": ["sad", "slowed", "reverb", "cry", "alone", "heartbreak", "melancholy", "piano"],
+    "focus": ["instrumental", "lofi", "ambient", "synthwave", "soundtrack", "ost", "study", "focus", "classical", "piano", "beats"],
+}
+_WAVE_MOOD_QUERIES = {
+    "energetic": ["energetic workout music", "upbeat electronic rock"],
+    "chill": ["chill lofi indie vibes", "relaxing night music"],
+    "sad": ["melancholic indie sad songs", "slowed emotional music"],
+    "focus": ["instrumental focus synthwave lofi", "ambient study beats"],
+}
+
+def _wave_norm_track(t):
+    vid = (t or {}).get("videoId")
+    if not vid:
+        return None
+    artists = t.get("artists") or []
+    if not artists and t.get("artist"):
+        artists = [{"name": str(t.get("artist"))}]
+    return {
+        "videoId": vid,
+        "title": t.get("title") or "Unknown",
+        "artists": artists,
+        "thumbnails": t.get("thumbnails") or t.get("thumbnail") or [],
+        "duration": t.get("duration") or t.get("length") or "",
+    }
+
+def _wave_primary_artist(t):
+    arts = (t or {}).get("artists") or []
+    if arts and isinstance(arts[0], dict):
+        return str(arts[0].get("name") or "").strip().lower()
+    if arts and isinstance(arts[0], str):
+        return arts[0].strip().lower()
+    return ""
+
+@app.route("/api/wave/feedback", methods=["POST"])
+def api_wave_feedback():
+    body = request.json or {}
+    action = str(body.get("action") or "").strip().lower()
+    track = body.get("track") or {}
+    vid = str(track.get("videoId") or body.get("videoId") or "").strip()
+    if not vid or action not in ("skip", "finish", "like", "dislike"):
+        return jsonify({"ok": False}), 400
+    lib = load_local_lib()
+    wp = lib.setdefault("wave_profile", {})
+    scores = wp.setdefault("artist_scores", {})
+    disliked = wp.setdefault("disliked_ids", [])
+    boosted = wp.setdefault("boosted_ids", [])
+    artist = _wave_primary_artist(track)
+
+    if action == "dislike":
+        if vid not in disliked:
+            disliked.insert(0, vid)
+        if artist:
+            scores[artist] = round(max(-10.0, float(scores.get(artist, 0.0)) - 3.5), 2)
+    elif action == "skip":
+        if artist:
+            scores[artist] = round(max(-10.0, float(scores.get(artist, 0.0)) - 1.5), 2)
+    elif action in ("finish", "like"):
+        delta = 2.5 if action == "like" else 1.2
+        if artist:
+            scores[artist] = round(min(25.0, float(scores.get(artist, 0.0)) + delta), 2)
+        if vid in disliked:
+            disliked.remove(vid)
+        if vid not in boosted:
+            boosted.insert(0, vid)
+
+    wp["disliked_ids"] = disliked[:200]
+    wp["boosted_ids"] = boosted[:80]
+    if len(scores) > 300:
+        top_items = sorted(scores.items(), key=lambda kv: abs(kv[1]), reverse=True)[:250]
+        wp["artist_scores"] = dict(top_items)
+    save_local_lib(lib)
+    return jsonify({"ok": True})
+
+@app.route("/api/wave/next", methods=["POST"])
+def api_wave_next():
+    import random
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    body = request.json or {}
+    character = str(body.get("character") or "mix").strip().lower()
+    mood = str(body.get("mood") or "any").strip().lower()
+    exclude_ids = set(str(x) for x in (body.get("exclude") or []) if x)
+    limit = max(8, min(25, int(body.get("limit") or 16)))
+
+    lib = load_local_lib()
+    liked = lib.get("liked") or []
+    history = lib.get("history") or []
+    playlists = lib.get("playlists") or {}
+    wp = lib.get("wave_profile") or {}
+    artist_scores = dict(wp.get("artist_scores") or {})
+    disliked_ids = set(wp.get("disliked_ids") or [])
+    boosted_ids = set(wp.get("boosted_ids") or [])
+
+    known_ids = set()
+    seed_pool = []
+
+    def _add_seed(tr, w):
+        nt = _wave_norm_track(tr)
+        if not nt or nt["videoId"] in disliked_ids:
+            return
+        known_ids.add(nt["videoId"])
+        a = _wave_primary_artist(nt)
+        if a:
+            artist_scores[a] = artist_scores.get(a, 0.0) + w
+        seed_pool.append((nt, w + max(0.0, float(artist_scores.get(a, 0.0)) * 0.2)))
+
+    for i, t in enumerate(liked[:80]):
+        _add_seed(t, 3.2 if i < 20 else 2.2)
+    for i, t in enumerate(history[:50]):
+        _add_seed(t, 2.6 if i < 12 else 1.5)
+    for pl_tracks in playlists.values():
+        if isinstance(pl_tracks, list):
+            for t in pl_tracks[:30]:
+                _add_seed(t, 1.3)
+
+    seen_s = {}
+    for nt, w in seed_pool:
+        vid = nt["videoId"]
+        bonus = 2.0 if vid in boosted_ids else 0.0
+        if vid not in seen_s or seen_s[vid][1] < w + bonus:
+            seen_s[vid] = (nt, w + bonus)
+    unique_seeds = list(seen_s.values())
+
+    chosen_seeds = []
+    if unique_seeds:
+        pool_copy = list(unique_seeds)
+        used_seed_artists = set()
+        for _ in range(min(4, len(pool_copy))):
+            weights = []
+            for nt, w in pool_copy:
+                a = _wave_primary_artist(nt)
+                pen = 0.25 if (a and a in used_seed_artists) else 1.0
+                weights.append(max(0.1, w * pen))
+            pick = random.choices(pool_copy, weights=weights, k=1)[0]
+            chosen_seeds.append(pick[0])
+            pa = _wave_primary_artist(pick[0])
+            if pa:
+                used_seed_artists.add(pa)
+            pool_copy.remove(pick)
+
+    candidates = []
+    seed_artists_display = []
+    for s in chosen_seeds:
+        arts = s.get("artists") or []
+        if arts and isinstance(arts[0], dict) and arts[0].get("name"):
+            nm = arts[0]["name"]
+            if nm not in seed_artists_display:
+                seed_artists_display.append(nm)
+
+    def _fetch_radio_seed(vid):
+        try:
+            w = yt.get_watch_playlist(videoId=vid, radio=True, limit=20)
+            return [_wave_norm_track(x) for x in (w.get("tracks") or []) if x]
+        except Exception:
+            return []
+
+    def _fetch_search_query(q):
+        try:
+            res = yt.search(q, filter="songs", limit=15)
+            return [_wave_norm_track(x) for x in (res or []) if x]
+        except Exception:
+            return []
+
+    tasks = []
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        for s in chosen_seeds[:3]:
+            tasks.append(ex.submit(_fetch_radio_seed, s["videoId"]))
+        if mood in _WAVE_MOOD_QUERIES:
+            mq = random.choice(_WAVE_MOOD_QUERIES[mood])
+            if seed_artists_display and random.random() < 0.6:
+                mq = f"{seed_artists_display[0]} {mq.split()[0]}"
+            tasks.append(ex.submit(_fetch_search_query, mq))
+        elif character == "popular" or not chosen_seeds:
+            tasks.append(ex.submit(_fetch_search_query, "top hits 2025 2026"))
+            if not chosen_seeds:
+                tasks.append(ex.submit(_fetch_search_query, "popular music mix"))
+        for fut in as_completed(tasks):
+            try:
+                for tr in (fut.result() or []):
+                    if tr:
+                        candidates.append(tr)
+            except Exception:
+                pass
+
+    if character == "favorite":
+        fav_pool = [_wave_norm_track(t) for t in (liked[:50] + history[:30])]
+        random.shuffle(fav_pool)
+        candidates.extend([t for t in fav_pool if t][:20])
+
+    mood_kws = _WAVE_MOOD_KEYWORDS.get(mood, [])
+    scored = []
+    seen_vid = set()
+    seen_sig = set()
+    for tr in candidates:
+        vid = tr["videoId"]
+        if vid in seen_vid or vid in exclude_ids or vid in disliked_ids:
+            continue
+        a = _wave_primary_artist(tr)
+        sig = (re.sub(r"\W+", "", tr["title"].lower())[:24], re.sub(r"\W+", "", a)[:18])
+        if sig in seen_sig:
+            continue
+        seen_vid.add(vid)
+        seen_sig.add(sig)
+
+        is_known = vid in known_ids
+        if character == "discovery" and is_known:
+            continue
+
+        a_score = float(artist_scores.get(a, 0.0))
+        if a_score <= -4.0:
+            continue
+
+        sc = random.uniform(0.0, 2.2)
+        if character == "favorite":
+            sc += (4.0 if is_known else 0.0) + min(5.0, a_score * 0.7)
+        elif character == "discovery":
+            sc += (2.5 if a_score == 0.0 else min(2.0, a_score * 0.25))
+        elif character == "popular":
+            sc += (1.0 if not is_known else 1.5) + min(2.5, a_score * 0.3)
+        else:
+            sc += (1.2 if is_known else 1.8) + min(4.0, a_score * 0.45)
+
+        if mood_kws:
+            hay = (tr["title"] + " " + a).lower()
+            if any(k in hay for k in mood_kws):
+                sc += 2.6
+
+        scored.append((sc, tr))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+
+    final_tracks = []
+    artist_counts = {}
+    last_artist = ""
+    leftovers = []
+    for _, tr in scored:
+        if len(final_tracks) >= limit:
+            break
+        a = _wave_primary_artist(tr)
+        if a and (a == last_artist or artist_counts.get(a, 0) >= 2):
+            leftovers.append(tr)
+            continue
+        final_tracks.append(tr)
+        if a:
+            artist_counts[a] = artist_counts.get(a, 0) + 1
+            last_artist = a
+    for tr in leftovers:
+        if len(final_tracks) >= limit:
+            break
+        final_tracks.append(tr)
+
+    seed_label = (", ".join(seed_artists_display[:3])) if seed_artists_display else "Trending & Fresh Picks"
+    return jsonify({
+        "tracks": final_tracks,
+        "seed_label": seed_label,
+        "character": character,
+        "mood": mood,
+    })
+
 @app.route("/api/radio/<video_id>")
 def get_radio(video_id):
     try:
@@ -2606,8 +2870,10 @@ def _get_ydl_instance(mode, slot="fg"):
     yt_args = {"skip": ["translated_subs", "hls"] if slot.startswith("audio") else ["translated_subs"]}
     if mode == "android_vr":
         yt_args["player_client"] = ["android_vr", "tv"]
+    elif mode == "cookies":
+        yt_args["player_client"] = ["tv", "web_safari", "mweb", "web"]
     elif mode == "cookies_tv":
-        yt_args["player_client"] = ["tv", "web_safari", "mweb"]
+        yt_args["player_client"] = ["web_creator", "tv", "ios"]
 
     opts = {
         "quiet": True,
@@ -2662,9 +2928,10 @@ def api_ytdlp_info(video_id):
     url = f"https://www.youtube.com/watch?v={vid}"
     t0 = time.time()
 
-    modes = ["android_vr", "default_nocookies"]
+    modes = ["android_vr"]
     if os.path.exists(COOKIES_FILE):
         modes.extend(["cookies", "cookies_tv"])
+    modes.append("default_nocookies")
 
     best_fallback = None
     last_err = None

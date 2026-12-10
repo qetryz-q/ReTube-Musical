@@ -439,7 +439,17 @@
   .sub-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; border-top: 1px solid #A3C2A3; padding-top: 8px; flex-wrap: wrap; }
 
   #container, .box-white, .shelf-section { max-width: 100%; overflow-x: hidden; }
-  .hero-spotlight { border: 2px solid var(--border-main); background: var(--bg-blue); padding: 10px; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; animation: borderPulse 2.4s steps(2, end) infinite; }
+  
+    .wave-card { background: var(--bg-box); border: 2px solid var(--border-box); padding: 12px 14px; margin-bottom: 12px; position: relative; overflow: hidden; }
+    .wave-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .wave-title { font-size: 16px; font-weight: bold; color: var(--text-link); display: flex; align-items: center; gap: 6px; }
+    .wave-sub { font-size: 11px; color: var(--text-sub); margin-top: 2px; }
+    .wave-pill-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; align-items: center; }
+    .wave-pill-lbl { font-size: 10px; font-weight: bold; color: var(--text-sub); min-width: 58px; }
+    .wave-pill { font-size: 11px; padding: 3px 9px; border: 1px solid var(--border-main); background: var(--bg-alt); color: var(--text-main); cursor: pointer; font-family: inherit; }
+    .wave-pill.active { background: var(--bg-blue); color: var(--text-link); border-color: var(--text-link); font-weight: bold; }
+    .wave-pulse { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2E9E47; box-shadow: 0 0 6px #2E9E47; }
+    .hero-spotlight { border: 2px solid var(--border-main); background: var(--bg-blue); padding: 10px; margin-bottom: 12px; display: flex; gap: 12px; align-items: center; animation: borderPulse 2.4s steps(2, end) infinite; }
   .hero-cover { width: 92px; height: 92px; border: 2px solid #2B4F81; object-fit: cover; background: #FFF; flex-shrink: 0; }
   .shelf-section { margin-bottom: 14px; }
   .shelf-header { font-size: 13px; font-weight: bold; color: var(--text-link); border-bottom: 2px solid var(--border-main); padding-bottom: 3px; margin-bottom: 8px; display: flex; justify-content: space-between; }
@@ -5517,7 +5527,7 @@
   audio.addEventListener('playing', () => { const s = document.getElementById('lcdStatus'); s.textContent = 'PLAYING [HQ]'; s.classList.remove('lcd-loading-blink'); setAudioLoadingUI(false); document.getElementById('fullPlayerOverlay')?.classList.add('is-playing'); });
   audio.addEventListener('pause', () => { setAudioLoadingUI(false); document.getElementById('fullPlayerOverlay')?.classList.remove('is-playing'); });
   audio.addEventListener('error', () => setAudioLoadingUI(false));
-  audio.addEventListener('ended', () => { document.getElementById('fullPlayerOverlay')?.classList.remove('is-playing'); if (!isRepeat) nextTrack(); });
+  audio.addEventListener('ended', () => { document.getElementById('fullPlayerOverlay')?.classList.remove('is-playing'); if (isMyWaveActive && currentTracks[currentIndex]) sendWaveFeedback('finish', currentTracks[currentIndex]); if (!isRepeat) nextTrack(); });
 
   function getSeekRatio(clientX) { const rect = document.getElementById('seekBar').getBoundingClientRect(); return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)); }
   function commitSeek(clientX) { const r = getSeekRatio(clientX); document.getElementById('seekFill').style.width = (r * 100) + '%'; if (audio.duration && isFinite(audio.duration)) { audio.currentTime = r * audio.duration; if (audio.paused) audio.play().catch(()=>{}); } }
@@ -5533,7 +5543,13 @@
   function prevTrack() { if (!currentTracks.length) return; if (audio.currentTime > 4) { audio.currentTime = 0; return; } if (currentIndex > 0) playTrack(currentIndex - 1, false); }
   function nextTrack() {
     if (!currentTracks.length) return;
-    if (isAutoRadio && currentIndex >= currentTracks.length - 2) startTrackRadio(false);
+    if (isMyWaveActive) {
+      const curT = currentTracks[currentIndex];
+      if (curT && audio.duration > 40 && audio.currentTime > 1 && audio.currentTime < 20) {
+        sendWaveFeedback('skip', curT);
+      }
+      if (currentIndex >= currentTracks.length - 3) fetchMoreMyWave(false);
+    } else if (isAutoRadio && currentIndex >= currentTracks.length - 2) startTrackRadio(false);
     if (isShuffle && currentTracks.length > 1) {
       let rnd = Math.floor(Math.random() * currentTracks.length);
       if (rnd === currentIndex) rnd = (rnd + 1) % currentTracks.length;
@@ -6896,6 +6912,135 @@
       : ytImg;
   }
 
+
+  // === MY WAVE ENGINE ===
+  let isMyWaveActive = false;
+  let myWaveLoading = false;
+  let myWaveCharacter = localStorage.getItem('rt_wave_char') || 'mix';
+  let myWaveMood = localStorage.getItem('rt_wave_mood') || 'any';
+  let myWaveSeedLabel = 'Adapts to your likes, history & skips';
+  let myWaveTuneOpen = false;
+  let myWaveSeenIds = new Set();
+
+  function renderMyWaveCard() {
+    const chars = [
+      ['mix', 'For You'],
+      ['favorite', 'Favorites'],
+      ['discovery', 'Discovery'],
+      ['popular', 'Popular'],
+    ];
+    const moods = [
+      ['any', 'Any'],
+      ['energetic', 'Energetic'],
+      ['chill', 'Chill'],
+      ['sad', 'Melancholy'],
+      ['focus', 'Focus'],
+    ];
+    const btnText = myWaveLoading ? '⏳ Tuning wave...' : (isMyWaveActive ? '🔄 Refresh Wave' : '▶ Start My Wave');
+    return `
+      <div class="wave-card" id="myWaveCard">
+        <div class="wave-card-top">
+          <div style="flex:1; min-width:180px;">
+            <div class="wave-title">${isMyWaveActive ? '<span class="wave-pulse"></span>' : '🌊'} My Wave</div>
+            <div class="wave-sub" id="myWaveSub">${escapeHtml(myWaveSeedLabel)}</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn-green" id="myWavePlayBtn" onclick="startMyWave()" ${myWaveLoading ? 'disabled' : ''}>${btnText}</button>
+            <button class="btn-classic" onclick="toggleMyWaveTune()">⚙ Tune</button>
+          </div>
+        </div>
+        <div id="myWaveTunePanel" style="display:${myWaveTuneOpen ? 'block' : 'none'}; margin-top:8px; padding-top:8px; border-top:1px dashed var(--border-main);">
+          <div class="wave-pill-row">
+            <span class="wave-pill-lbl">Vibe:</span>
+            ${chars.map(([k, l]) => `<button class="wave-pill ${myWaveCharacter===k?'active':''}" onclick="setMyWaveOption('character','${k}')">${l}</button>`).join('')}
+          </div>
+          <div class="wave-pill-row">
+            <span class="wave-pill-lbl">Mood:</span>
+            ${moods.map(([k, l]) => `<button class="wave-pill ${myWaveMood===k?'active':''}" onclick="setMyWaveOption('mood','${k}')">${l}</button>`).join('')}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function refreshMyWaveCardUI() {
+    const el = document.getElementById('myWaveCard');
+    if (el) el.outerHTML = renderMyWaveCard();
+  }
+
+  function toggleMyWaveTune() {
+    myWaveTuneOpen = !myWaveTuneOpen;
+    refreshMyWaveCardUI();
+  }
+
+  function setMyWaveOption(kind, val) {
+    if (kind === 'character') { myWaveCharacter = val; localStorage.setItem('rt_wave_char', val); }
+    if (kind === 'mood') { myWaveMood = val; localStorage.setItem('rt_wave_mood', val); }
+    refreshMyWaveCardUI();
+    if (isMyWaveActive) startMyWave();
+  }
+
+  function sendWaveFeedback(action, track) {
+    if (!track || !track.videoId) return;
+    fetch('/api/wave/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, track })
+    }).catch(() => {});
+  }
+
+  async function startMyWave() {
+    if (myWaveLoading) return;
+    myWaveLoading = true;
+    myWaveSeenIds = new Set();
+    refreshMyWaveCardUI();
+    try {
+      const r = await fetch('/api/wave/next', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character: myWaveCharacter, mood: myWaveMood, exclude: [], limit: 18 })
+      });
+      const data = await r.json();
+      const tracks = (data && Array.isArray(data.tracks)) ? data.tracks : [];
+      if (!tracks.length) {
+        myWaveSeedLabel = 'Could not build wave — check network or like a few tracks';
+        myWaveLoading = false;
+        refreshMyWaveCardUI();
+        return;
+      }
+      isMyWaveActive = true;
+      myWaveSeedLabel = 'Based on: ' + (data.seed_label || 'your library');
+      tracks.forEach(t => myWaveSeenIds.add(t.videoId));
+      currentTracks = tracks;
+      myWaveLoading = false;
+      refreshMyWaveCardUI();
+      playTrack(0, true);
+    } catch (e) {
+      myWaveSeedLabel = 'Wave error: ' + (e.message || e);
+      myWaveLoading = false;
+      refreshMyWaveCardUI();
+    }
+  }
+
+  async function fetchMoreMyWave(playFirst = false) {
+    if (myWaveLoading) return;
+    myWaveLoading = true;
+    try {
+      const exclude = Array.from(myWaveSeenIds).slice(-120);
+      const r = await fetch('/api/wave/next', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character: myWaveCharacter, mood: myWaveMood, exclude, limit: 14 })
+      });
+      const data = await r.json();
+      const tracks = (data && Array.isArray(data.tracks)) ? data.tracks : [];
+      const fresh = tracks.filter(t => t && t.videoId && !myWaveSeenIds.has(t.videoId));
+      fresh.forEach(t => { myWaveSeenIds.add(t.videoId); currentTracks.push(t); });
+      if (fresh.length) renderQueuePanel();
+      if (playFirst && fresh.length) playTrack(currentTracks.length - fresh.length, false);
+    } catch (e) {}
+    finally { myWaveLoading = false; }
+  }
+
   async function loadHome() {
     document.getElementById('sectionTitle').textContent = 'Home / For You (Personalized Feed)';
     const area = document.getElementById('contentArea');
@@ -6905,7 +7050,7 @@
       if (currentTab !== 'home') return;
       if (sections && sections.error) { area.innerHTML = rtErrorRetryHtml('Error: ' + sections.error, 'loadHome()'); return; }
       if (!Array.isArray(sections)) { area.innerHTML = rtErrorRetryHtml('Unexpected server response', 'loadHome()'); return; }
-      let html = '', allHomeTracks = [], heroDone = false;
+      let html = renderMyWaveCard(), allHomeTracks = [], heroDone = false;
 
     sections.forEach((sec, sIdx) => {
       if (!sec) return;

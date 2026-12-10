@@ -2107,7 +2107,7 @@ app.get('/api/video/:id/meta', async (req, res) => {
 
 
 const ytiStreamCache = new Map();
-const fastClientFails = { android_vr: { n: 0, until: 0 }, web_pub: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 } };
+const fastClientFails = { android_vr: { n: 0, until: 0 }, web_pub: { n: 0, until: 0 }, web_auth: { n: 0, until: 0 }, web_emb: { n: 0, until: 0 } };
 const DESKTOP_CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function canUseFastClient(tag) {
@@ -2335,6 +2335,9 @@ async function getStreamsFast(id, prefQuality = 720, isPreload = false) {
   if (!val && ytPublic) {
     val = await resolveInnertubeClientStreams(id, ytPublic, 'web_pub', prefQuality, isPreload);
   }
+  if (!val && ytAuth && ytAuthReady) {
+    val = await resolveInnertubeClientStreams(id, ytAuth, 'web_auth', prefQuality, isPreload);
+  }
   if (!val && ytFast) {
     val = await resolveInnertubeClientStreams(id, ytFast, 'web_emb', prefQuality, isPreload);
   }
@@ -2473,6 +2476,7 @@ app.get('/api/video/:id', async (req, res) => {
     console.log(`[PERF] video ${id} via ${fromCache ? 'yt-dlp_cache' : 'yt-dlp'} (dash=${Boolean(payload.dashUrl)}, q=${payload.qualities.length}) in ${Date.now() - tStart}ms`);
     res.json(payload);
   } catch (e) {
+    console.error(`[PERF] video ${id} FAILED in ${Date.now() - tStart}ms:`, e?.message || e);
     res.status(500).json({ error: e.message });
   } finally {
     activeVideoRequests = Math.max(0, activeVideoRequests - 1);
