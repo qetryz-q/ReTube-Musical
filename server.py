@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 14
+APP_BUILD = 15
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
