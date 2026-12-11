@@ -5045,6 +5045,16 @@
   body.theme-aero #mobileTopBar,body.theme-fmetro #mobileTopBar,body.theme-squiddle #mobileTopBar,body.theme-aero #mobileBottomNav,body.theme-squiddle #mobileBottomNav{backdrop-filter:blur(10px)}
 }
 
+
+@keyframes rtSkelShimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+.rt-skel{border-radius:10px;background:linear-gradient(90deg,rgba(128,128,128,.12) 25%,rgba(128,128,128,.24) 50%,rgba(128,128,128,.12) 75%);background-size:200% 100%;animation:rtSkelShimmer 1.15s infinite}
+@media(max-width:820px){
+  *{-webkit-tap-highlight-color:transparent}
+  body{user-select:none;-webkit-user-select:none;overscroll-behavior-y:contain}
+  input,textarea{user-select:text;-webkit-user-select:text}
+  a{text-decoration:none!important}
+  .media-card:active,.quick-tile:active,.track-row:active,.mob-nav-btn:active,.mob-lib-chip:active{transform:scale(0.97);opacity:0.88;transition:transform .08s}
+}
 </style>
 </head>
 <body>
@@ -7118,17 +7128,9 @@
     finally { myWaveLoading = false; }
   }
 
-  async function loadHome() {
-    document.getElementById('sectionTitle').textContent = 'Home / For You (Personalized Feed)';
+  function renderHomeSections(sections) {
     const area = document.getElementById('contentArea');
-    area.innerHTML = rtLoaderHtml('Loading YouTube Music shelves & mixes...');
-    try {
-      const sections = await fetchJsonWithTimeout('/api/home', 16000);
-      if (currentTab !== 'home') return;
-      if (sections && sections.error) { area.innerHTML = rtErrorRetryHtml('Error: ' + sections.error, 'loadHome()'); return; }
-      if (!Array.isArray(sections)) { area.innerHTML = rtErrorRetryHtml('Unexpected server response', 'loadHome()'); return; }
-      let html = renderMyWaveCard(), allHomeTracks = [], heroDone = false;
-
+    let html = renderMyWaveCard(), allHomeTracks = [], heroDone = false;
     sections.forEach((sec, sIdx) => {
       if (!sec) return;
       const items = (sec.contents || []).filter(i => i && (i.videoId || i.playlistId || i.browseId));
@@ -7166,10 +7168,32 @@
         html += `</div></div>`;
       }
     });
-      currentTracks = allHomeTracks;
-      area.innerHTML = html || rtErrorRetryHtml('No recommendations available.', 'loadHome()');
+    currentTracks = allHomeTracks;
+    area.innerHTML = html || rtErrorRetryHtml('No recommendations available.', 'loadHome()');
+    allHomeTracks.slice(0, 2).forEach((t, i) => {
+      if (t && t.videoId) setTimeout(() => fetch('/api/prefetch/' + t.videoId, { method: 'POST' }).catch(() => {}), 300 + i * 500);
+    });
+  }
+  async function loadHome() {
+    document.getElementById('sectionTitle').textContent = 'Home';
+    const area = document.getElementById('contentArea');
+    let showedCache = false;
+    try {
+      const cached = JSON.parse(localStorage.getItem('rt_home_cache_v1') || 'null');
+      if (Array.isArray(cached) && cached.length) { renderHomeSections(cached); showedCache = true; }
+    } catch {}
+    if (!showedCache) {
+      area.innerHTML = renderMyWaveCard() + '<div style="display:grid;gap:8px;margin-top:8px;">' + Array.from({length: 5}, () => '<div class="rt-skel" style="height:60px;"></div>').join('') + '</div>';
+    }
+    try {
+      const sections = await fetchJsonWithTimeout('/api/home', 16000);
+      if (currentTab !== 'home') return;
+      if (sections && sections.error) { if (!showedCache) area.innerHTML = rtErrorRetryHtml('Error: ' + sections.error, 'loadHome()'); return; }
+      if (!Array.isArray(sections)) { if (!showedCache) area.innerHTML = rtErrorRetryHtml('Unexpected server response', 'loadHome()'); return; }
+      try { localStorage.setItem('rt_home_cache_v1', JSON.stringify(sections)); } catch {}
+      if (!showedCache || window.scrollY < 120) renderHomeSections(sections);
     } catch (e) {
-      if (currentTab === 'home') area.innerHTML = rtErrorRetryHtml('Home load failed: ' + (e.name === 'AbortError' ? 'Timeout (check VPN/Bypass)' : e.message), 'loadHome()');
+      if (currentTab === 'home' && !showedCache) area.innerHTML = rtErrorRetryHtml('Home load failed: ' + (e.name === 'AbortError' ? 'Timeout (check VPN/Bypass)' : e.message), 'loadHome()');
     }
   }
 

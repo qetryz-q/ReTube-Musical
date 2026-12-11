@@ -2320,7 +2320,13 @@
     box-shadow: 0 0 10px rgba(0, 80, 200, 0.4);
   }
 
-  </style>
+  
+@keyframes mtShimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+.mt-skel-card{border-radius:10px;overflow:hidden;background:var(--bg-box,#1e1e1e);padding-bottom:10px}
+.mt-skel-thumb{width:100%;aspect-ratio:16/9;background:linear-gradient(90deg,rgba(128,128,128,.14) 25%,rgba(128,128,128,.28) 50%,rgba(128,128,128,.14) 75%);background-size:200% 100%;animation:mtShimmer 1.2s infinite}
+.mt-skel-line{height:12px;margin:10px 10px 0;border-radius:6px;background:linear-gradient(90deg,rgba(128,128,128,.14) 25%,rgba(128,128,128,.28) 50%,rgba(128,128,128,.14) 75%);background-size:200% 100%;animation:mtShimmer 1.2s infinite}
+*{-webkit-tap-highlight-color:transparent} body{overscroll-behavior-y:contain}
+</style>
   <script src="https://cdn.jsdelivr.net/npm/shaka-player@4.15.1/dist/shaka-player.compiled.js" defer></script>
 </head>
 <body>
@@ -3666,11 +3672,25 @@
       observePreloadCards();
     }
 
+    function mtSkeletonHtml(n = 6) {
+      return Array.from({length: n}, () => '<div class="mt-skel-card"><div class="mt-skel-thumb"></div><div class="mt-skel-line" style="width:82%"></div><div class="mt-skel-line" style="width:52%;height:10px;margin-top:6px"></div></div>').join('');
+    }
     async function loadHome() {
       feedMode = 'home'; feedQuery = ''; feedContinuation = null; feedLoading = true;
-      feed.innerHTML = rtLoadingHtml('Loading feed...'); sentinel.textContent = '';
-      try { renderFeed(await (await fetch('/api/home')).json(), false); }
-      catch (e) { feed.innerHTML = `<p class="err">${e.message}</p>`; }
+      let showedCache = false;
+      try {
+        const cached = JSON.parse(localStorage.getItem('mytube_home_cache_v1') || 'null');
+        if (cached && Array.isArray(cached.videos) && cached.videos.length) { renderFeed(cached, false); showedCache = true; }
+      } catch {}
+      if (!showedCache) { feed.innerHTML = mtSkeletonHtml(6); sentinel.textContent = ''; }
+      try {
+        const fresh = await (await fetch('/api/home')).json();
+        if (fresh && Array.isArray(fresh.videos) && fresh.videos.length) {
+          try { localStorage.setItem('mytube_home_cache_v1', JSON.stringify({ videos: fresh.videos.slice(0, 24), continuation: fresh.continuation || null })); } catch {}
+          if (feedMode === 'home' && (!showedCache || window.scrollY < 140)) renderFeed(fresh, false);
+          else if (feedMode === 'home' && !feedContinuation && fresh.continuation) feedContinuation = fresh.continuation;
+        } else if (!showedCache) renderFeed(fresh, false);
+      } catch (e) { if (!showedCache) feed.innerHTML = `<p class="err">${e.message}</p>`; }
       finally { feedLoading = false; }
     }
 

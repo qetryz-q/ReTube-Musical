@@ -105,7 +105,7 @@ def mqtt_client_bundle():
     return send_from_directory(os.path.join(APP_DIR, "assets"), "mqtt.min.js")
 
 APP_VERSION = "3.0.3"
-APP_BUILD = 15
+APP_BUILD = 16
 GITHUB_REPO = "qetryz-q/ReTube-Musical"
 
 USER_DATA_DIR = os.environ.get("RETUBE_DATA_DIR") or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ReTubeMusical2007")
@@ -1476,12 +1476,20 @@ def logout():
     yt = _LazyYTMusic()
     return jsonify({"ok": True})
 
+_HOME_RAM_CACHE = {"ts": 0.0, "data": None}
 @app.route("/api/home")
 def get_home():
+    if request.args.get("fresh") != "1" and _HOME_RAM_CACHE["data"] is not None and (time.time() - _HOME_RAM_CACHE["ts"]) < 240:
+        return jsonify(_HOME_RAM_CACHE["data"])
     try:
         res = yt.get_home(limit=8)
-        return jsonify(res if isinstance(res, list) else [])
+        out = res if isinstance(res, list) else []
+        if out:
+            _HOME_RAM_CACHE["ts"] = time.time()
+            _HOME_RAM_CACHE["data"] = out
+        return jsonify(out)
     except Exception as e:
+        if _HOME_RAM_CACHE["data"] is not None: return jsonify(_HOME_RAM_CACHE["data"])
         logging.warning("[YTM] /api/home error: %s", e)
         return jsonify({"error": str(e)}), 500
 
@@ -2059,6 +2067,25 @@ def resolve_audio_stream(video_id, allow_fail_cache=True, is_bg=False, skip_noco
         return None, None, None
     if is_bg and ACTIVE_AUDIO_FG > 0:
         return None, None, None
+
+    if not skip_nocookies and _is_port_open(3000):
+        try:
+            _tf = time.time()
+            _rf = requests.get(f"http://127.0.0.1:3000/api/audio_fast/{video_id}", proxies={"http": None, "https": None}, timeout=2.5)
+            if _rf.ok:
+                _jf = _rf.json()
+                _fu = _jf.get("url")
+                if _fu and _fu.startswith("http"):
+                    _fh = _jf.get("headers") or {"User-Agent": "Mozilla/5.0"}
+                    _fm = _jf.get("mime") or "audio/mp4"
+                    _h = _urlparse.urlsplit(_fu).hostname or ""
+                    if _h.endswith(".googlevideo.com"): auto_bypass.set_last_gv_host(_h)
+                    STREAM_CACHE[video_id] = (_fu, _fh, _fm, time.time() + 10800)
+                    STREAM_FAIL_CACHE.pop(video_id, None)
+                    debug_logger.log(f"[AUDIO] fast-node {video_id} ({_jf.get('source','node')}, {_fm}) in {time.time() - _tf:.2f}s")
+                    return _fu, _fh, _fm
+        except Exception:
+            pass
 
     yt_url = f"https://www.youtube.com/watch?v={video_id}"
     ytm_url = f"https://music.youtube.com/watch?v={video_id}"

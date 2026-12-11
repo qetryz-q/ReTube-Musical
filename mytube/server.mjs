@@ -1292,9 +1292,61 @@ function extractContinuation(node, allowShelf = false) {
   return null;
 }
 
+
+const fastAudioCache = new Map();
+app.get('/api/audio_fast/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (id.length !== 11) return res.status(400).json({ error: 'bad id' });
+    const hit = fastAudioCache.get(id);
+    if (hit && Date.now() - hit.ts < 45 * 60 * 1000) return res.json(hit.val);
+    const pickFromClient = async (client, tag) => {
+      if (!client) return null;
+      const info = await client.getBasicInfo(id);
+      if (info?.playability_status?.status && info.playability_status.status !== 'OK') return null;
+      const fmts = (info?.streaming_data?.adaptive_formats || []).filter(f => String(f.mime_type || '').startsWith('audio/'));
+      if (!fmts.length) return null;
+      fmts.sort((a, b) => {
+        const am = String(a.mime_type || '').includes('mp4') ? 1 : 0;
+        const bm = String(b.mime_type || '').includes('mp4') ? 1 : 0;
+        return am !== bm ? bm - am : (Number(b.bitrate || 0) - Number(a.bitrate || 0));
+      });
+      const sessionPlayer = client.session?.player || ytPublic?.session?.player || null;
+      const ua = client.session?.context?.client?.userAgent || DESKTOP_CHROME_UA;
+      for (const f of fmts.slice(0, 3)) {
+        let u = (tag === 'android_vr' && typeof f.url === 'string' && f.url.startsWith('http')) ? f.url : '';
+        if (!u && typeof f.decipher === 'function' && sessionPlayer) { try { u = await f.decipher(sessionPlayer); } catch {} }
+        if (!u && typeof f.url === 'string' && f.url.startsWith('http')) u = f.url;
+        if (u && u.startsWith('http')) return { url: u, mime: String(f.mime_type || 'audio/mp4').split(';')[0], headers: { 'User-Agent': ua }, source: tag };
+      }
+      return null;
+    };
+    const tasks = [];
+    if (ytVr) tasks.push(pickFromClient(ytVr, 'android_vr'));
+    if (ytAuth && ytAuthReady) tasks.push(pickFromClient(ytAuth, 'web_auth'));
+    else if (ytPublic) tasks.push(pickFromClient(ytPublic, 'web_pub'));
+    const winner = await new Promise((resolve) => {
+      if (!tasks.length) return resolve(null);
+      let left = tasks.length, done = false;
+      for (const p of tasks) {
+        Promise.resolve(p).then((r) => {
+          if (!done && r && r.url) { done = true; resolve(r); }
+          else if (--left === 0 && !done) resolve(null);
+        }).catch(() => { if (--left === 0 && !done) resolve(null); });
+      }
+    });
+    if (!winner) return res.status(404).json({ error: 'no fast audio' });
+    if (fastAudioCache.size > 120) fastAudioCache.delete(fastAudioCache.keys().next().value);
+    fastAudioCache.set(id, { ts: Date.now(), val: winner });
+    res.json(winner);
+  } catch (e) { res.status(500).json({ error: e?.message || 'err' }); }
+});
+
+let homeFeedMemCache = { ts: 0, data: null };
 app.get('/api/home', async (req, res) => {
   try {
     const cont = req.query.continuation;
+    if (!cont && req.query.fresh !== '1' && homeFeedMemCache.data && (Date.now() - homeFeedMemCache.ts < 180000)) return res.json(homeFeedMemCache.data);
     const payload = cont ? { continuation: cont } : { browseId: 'FEwhat_to_watch' };
     if (!cont && !ytAuthReady && ytAuthInitPromise) {
       await Promise.race([ytAuthInitPromise.catch(() => {}), new Promise(r => setTimeout(r, 5000))]);
@@ -1329,6 +1381,7 @@ app.get('/api/home', async (req, res) => {
       } catch {}
     }
 
+    if (!cont && videos.length > 0) homeFeedMemCache = { ts: Date.now(), data: { videos, continuation } };
     res.json({ videos, continuation });
   } catch (e) {
     res.status(500).json({ error: e.message });
@@ -2329,18 +2382,23 @@ async function getStreamsFast(id, prefQuality = 720, isPreload = false) {
   if (hit && Date.now() - hit.ts < 5 * 60 * 1000) return hit.val;
 
   let val = null;
-  if (ytVr) {
-    val = await resolveInnertubeClientStreams(id, ytVr, 'android_vr', prefQuality, isPreload);
-  }
-  if (!val && ytPublic) {
-    val = await resolveInnertubeClientStreams(id, ytPublic, 'web_pub', prefQuality, isPreload);
-  }
-  if (!val && ytAuth && ytAuthReady) {
-    val = await resolveInnertubeClientStreams(id, ytAuth, 'web_auth', prefQuality, isPreload);
-  }
-  if (!val && ytFast) {
-    val = await resolveInnertubeClientStreams(id, ytFast, 'web_emb', prefQuality, isPreload);
-  }
+  const raceFirst = (tasks) => new Promise((resolve) => {
+    if (!tasks.length) return resolve(null);
+    let left = tasks.length, done = false;
+    for (const p of tasks) {
+      Promise.resolve(p).then((r) => {
+        if (!done && r && r.qualities && r.qualities.length) { done = true; resolve(r); }
+        else if (--left === 0 && !done) resolve(null);
+      }).catch(() => { if (--left === 0 && !done) resolve(null); });
+    }
+  });
+  const wave1 = [];
+  if (ytVr) wave1.push(resolveInnertubeClientStreams(id, ytVr, 'android_vr', prefQuality, isPreload));
+  if (ytAuth && ytAuthReady) wave1.push(resolveInnertubeClientStreams(id, ytAuth, 'web_auth', prefQuality, isPreload));
+  else if (ytPublic) wave1.push(resolveInnertubeClientStreams(id, ytPublic, 'web_pub', prefQuality, isPreload));
+  val = await raceFirst(wave1);
+  if (!val && ytPublic && ytAuth && ytAuthReady) val = await resolveInnertubeClientStreams(id, ytPublic, 'web_pub', prefQuality, isPreload);
+  if (!val && ytFast) val = await resolveInnertubeClientStreams(id, ytFast, 'web_emb', prefQuality, isPreload);
 
   if (val && val.qualities.length) {
     if (ytiStreamCache.size > 50) ytiStreamCache.delete(ytiStreamCache.keys().next().value);
